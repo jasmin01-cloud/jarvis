@@ -1,0 +1,4 @@
+# Known item names, one per line (exact Troyee spelling).
+Sample Product A
+Sample Product B
+Sample Product C

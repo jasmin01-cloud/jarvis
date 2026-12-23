@@ -1,0 +1,5 @@
+# Party balances: party = balance (payable for payment, receivable for receipt).
+Sample Supplier A = 20000
+Sample Supplier B = 10000
+Sample Customer A = 15000
+Sample Customer B = 12000

@@ -1,0 +1,3 @@
+Voucher No,Date,From Ledger,To Ledger,Amount,Narration
+CV-901,20/12/2026,Cash,Cash,5000,Same ledger both sides - validation must FAIL
+CV-902,21/12/2026,Cash,Office Rent,3000,Non-bank ledger - error with ledger-types file

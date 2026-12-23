@@ -1,0 +1,11 @@
+{
+  "fields": ["name", "phone", "email", "address", "amount", "date"],
+  "first_field_xy": null,
+  "next_key": "tab",
+  "submit_key": "enter",
+  "new_record_key": null,
+  "start_delay_seconds": 5,
+  "wait_seconds": 1.0,
+  "type_interval": 0.01,
+  "stop_on_error": true
+}

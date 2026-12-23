@@ -1,0 +1,37 @@
+# JARVIS v1.0.0 — ঐচ্ছিক প্যাকেজ। যেটুকু দরকার শুধু সেটুকুই ইনস্টল করা যায়।
+# সব একসাথে:  pip install -r requirements-optional.txt
+
+# ডেস্কটপ সফটওয়্যারে এন্ট্রি (Troyee Desktop) ও কম্পিউটার নিয়ন্ত্রণ
+# (মাউস/কীবোর্ড, স্ক্রিনশট, ভলিউম/ক্লিপবোর্ড সহায়তা)
+pyautogui>=0.9.54
+# স্ক্রিনশট ও ছবি প্রসেসিং
+Pillow>=10.0
+# নিরাপদে ফাইল মুছা (Recycle Bin-এ পাঠানো)
+send2trash>=1.8
+# Windows নোটিফিকেশন (রিমাইন্ডার/শিডিউলার)
+plyer>=2.1
+
+# ওয়েব ফর্মে এন্ট্রি (ইনস্টলের পর: playwright install chromium)
+playwright>=1.40
+
+# ভয়েস: কথা শোনা (বাংলা/ইংরেজি) ও কথা বলা; wake word-এর জন্যও লাগে।
+# PyAudio-র জন্য মাইক্রোফোন দরকার।
+SpeechRecognition>=3.10
+pyttsx3>=2.90
+PyAudio>=0.2.14
+
+# স্ক্যান করা PDF-এর OCR (সঙ্গে Tesseract ও Poppler সিস্টেম টুল লাগবে;
+# বাংলা OCR-এর জন্য Tesseract-এর ben ভাষা প্যাক)
+pytesseract>=0.3.10
+pdf2image>=1.17
+
+# CalDAV ক্যালেন্ডার সংযোগ (ইমেইল IMAP/SMTP মূল Python দিয়েই চলে)
+caldav>=1.3
+
+# কম্পিউটার নিয়ন্ত্রণের বাড়তি সহায়তা
+pyperclip>=1.8
+psutil>=5.9
+# Windows: ভলিউম (pycaw), ব্রাইটনেস (WMI), নোটিফিকেশন (win10toast)
+pycaw>=20230407; sys_platform == "win32"
+WMI>=1.5; sys_platform == "win32"
+win10toast>=0.9; sys_platform == "win32"

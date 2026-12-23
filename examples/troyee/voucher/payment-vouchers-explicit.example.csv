@@ -1,0 +1,6 @@
+Voucher No,Date,Ledger,Debit,Credit,Narration
+PV-201,20/12/2026,Sample Supplier A,5000,,Payment against purchase
+PV-201,20/12/2026,Cash,,5000,Payment against purchase
+PV-202,21/12/2026,Electricity Bill,1800,,December electricity bill
+PV-202,21/12/2026,Office Rent,12000,,December office rent
+PV-202,21/12/2026,Bank - Sample,,13800,December expenses paid by bank

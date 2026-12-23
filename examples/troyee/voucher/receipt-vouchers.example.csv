@@ -1,0 +1,4 @@
+Voucher No,Date,Party,Cash/Bank Ledger,Payment Mode,Cheque No,Cheque Date,Bank Name,Branch,Amount,Narration,Against Invoice,Allocated Amount
+RV-101,20/12/2026,Sample Customer A,Cash,Cash,,,,Main Branch,6000,Received against sales,SI-101,6000
+RV-102,21/12/2026,Sample Customer B,Bank - Sample,Cheque,CHEQUE-002,21/12/2026,Sample Bank,Main Branch,9000,Cheque received,SI-102,9000
+RV-103,22/12/2026,Sample Customer C,Mobile Banking - Sample,Mobile Banking,,,,Main Branch,2500,Mobile banking received,,

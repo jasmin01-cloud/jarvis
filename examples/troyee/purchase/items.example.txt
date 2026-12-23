@@ -1,0 +1,6 @@
+# Known item names, one per line. Replace with the EXACT item names as
+# they exist in your Troyee company. Unknown names are flagged as
+# warnings (not errors) during purchase validation.
+Sample Raw Material
+Packaging Material
+Office Stationery

@@ -1,0 +1,6 @@
+Voucher No,Date,Ledger,Debit,Credit,Narration
+RV-201,20/12/2026,Cash,6000,,Received against sales
+RV-201,20/12/2026,Sample Customer A,,6000,Received against sales
+RV-202,21/12/2026,Bank - Sample,9500,,Receipt by bank
+RV-202,21/12/2026,Sample Customer B,,9000,Received against sales
+RV-202,21/12/2026,Delivery Charge Income,,500,Delivery charge received

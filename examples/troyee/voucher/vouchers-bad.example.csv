@@ -1,0 +1,4 @@
+Voucher Type,Voucher No,Date,Party,Cash/Bank Ledger,Payment Mode,Cheque No,Amount,Narration
+Payment,PV-301,20/12/2026,Sample Supplier A,Bank - Sample,Cheque,,5000,Cheque number missing on purpose
+Receipt,RV-301,21/12/2026,Sample Customer A,,Bank,,7000,Bank ledger missing on purpose
+Payment,PV-302,22/12/2026,,Cash,Cash,,0,Blank party and zero amount on purpose

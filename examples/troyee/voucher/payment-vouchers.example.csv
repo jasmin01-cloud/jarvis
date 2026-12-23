@@ -1,0 +1,4 @@
+Voucher No,Date,Party,Cash/Bank Ledger,Payment Mode,Cheque No,Cheque Date,Bank Name,Branch,Amount,Narration,Against Invoice,Allocated Amount
+PV-101,20/12/2026,Sample Supplier A,Cash,Cash,,,,Main Branch,5000,Payment against purchase,PI-101,5000
+PV-102,21/12/2026,Office Rent,Bank - Sample,Cheque,CHEQUE-001,21/12/2026,Sample Bank,Main Branch,12000,December office rent,,
+PV-103,22/12/2026,Sample Supplier B,Bank - Sample,Bank,,,,Main Branch,7500,Partial payment,PI-102,7500

@@ -1,0 +1,3 @@
+﻿Voucher No,Date,Ledger,Debit,Credit,Narration
+JV-BAD-001,23/12/2026,Office Rent,15000,,Intentionally unbalanced demo
+JV-BAD-001,23/12/2026,Cash,,14000,Intentionally unbalanced demo - validation must FAIL

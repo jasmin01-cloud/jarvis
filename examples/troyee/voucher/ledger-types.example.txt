@@ -1,0 +1,18 @@
+# Ledger master types, one 'ledger = type' per line.
+# Contra vouchers may only use cash/bank types; any other type
+# (expense/income/party/...) in a contra voucher is an error.
+#
+# পরে আসল bank ledger-এর নাম পেলে এখানে এক লাইনে একটা করে যোগ
+# করুন, Troyee-র হুবহু বানানে:  <আসল নাম> = bank
+# (নামগুলো bank-ledgers.example.txt ও config-এর
+# bank_ledgers_to_add তালিকাতেও রাখতে পারেন।) ততদিন নিচের
+# synthetic উদাহরণগুলোই আছে; আসল নাম না থাকলে JARVIS নামের
+# অনুমানে সতর্কবার্তা দেবে, আটকাবে না।
+Cash = cash
+Bank - Sample = bank
+Bank - Sample B = bank
+Mobile Banking - Sample = mobile banking
+Office Rent = expense
+Electricity Bill = expense
+Sample Supplier A = party
+Sample Customer A = party

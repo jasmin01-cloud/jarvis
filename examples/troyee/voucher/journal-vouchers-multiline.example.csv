@@ -1,0 +1,7 @@
+Voucher No,Date,Ledger,Amount,Dr/Cr,Narration
+JV-201,22/12/2026,Salary Expense,80000,Dr,Month-end accruals
+JV-201,22/12/2026,Rent Expense,15000,Dr,Month-end accruals
+JV-201,22/12/2026,Electricity Bill,4000,Debit,Month-end accruals
+JV-201,22/12/2026,Salary Payable,80000,Cr,Month-end accruals
+JV-201,22/12/2026,Rent Payable,15000,Credit,Month-end accruals
+JV-201,22/12/2026,Electricity Payable,4000,Cr,Month-end accruals

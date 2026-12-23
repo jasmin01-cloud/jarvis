@@ -1,0 +1,4 @@
+# Known ledger names, one per line (exact Troyee spelling).
+Sales A/c
+Cash
+Delivery Charge

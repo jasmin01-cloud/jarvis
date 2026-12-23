@@ -1,0 +1,42 @@
+{
+  "_PLACEHOLDER": "GENERIC SKELETON - superseded for Troyee 2.4 by troyee-desktop-purchase.config.json (same folder, built from the user's screenshots). Use that config for Troyee Purchase entry; this file remains as a blank multi-line template.",
+  "_date_format_note": "Set e.g. \"%d/%m/%Y\" if your Troyee screen expects that format; null = ISO yyyy-mm-dd is typed. Confirm from your screenshot.",
+  "_entry_type": "purchase",
+  "add_line_key": null,
+  "add_line_xy": null,
+  "click_each_field": false,
+  "date_format": null,
+  "entry_type": "purchase",
+  "field_coordinates": {},
+  "first_field_xy": null,
+  "header_fields": [
+    "invoice_no",
+    "date",
+    "supplier",
+    "warehouse",
+    "payment_type",
+    "payment_ledger",
+    "narration"
+  ],
+  "line_fields": [
+    "item",
+    "unit",
+    "quantity",
+    "rate",
+    "discount",
+    "vat",
+    "line_amount"
+  ],
+  "mode": "multi_line_invoice",
+  "new_record_key": null,
+  "new_record_xy": null,
+  "next_key": "tab",
+  "save_key": null,
+  "save_xy": null,
+  "screenshot_after": "entry_screenshots/purchase-after-{index}.png",
+  "screenshot_before": "entry_screenshots/purchase-before-{index}.png",
+  "start_delay_seconds": 10,
+  "stop_on_error": true,
+  "type_interval": 0.01,
+  "wait_seconds": 1.0
+}

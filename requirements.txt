@@ -1,0 +1,11 @@
+# JARVIS v1.0.0 — মূল (core) প্যাকেজ। Python 3.10+
+# Excel (.xlsx) পড়া/লেখা
+openpyxl>=3.1
+# Excel (.xls, Troyee রেজিস্টার/রিপোর্ট এক্সপোর্ট) পড়া
+xlrd>=2.0.1
+# PDF (text layer) পড়া
+pypdf>=4.0
+# Gemini / OpenRouter API কল
+requests>=2.31
+# .env ফাইল থেকে key ও সেটিংস পড়া
+python-dotenv>=1.0

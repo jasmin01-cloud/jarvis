@@ -1,0 +1,31 @@
+{
+  "_comment": "Source column -> JARVIS canonical purchase field. Edit the left side to match your Excel/PDF headers. Header fields repeat on every row of an invoice (or appear on the first row); line fields repeat per item.",
+  "fields": {
+    "Bill No": "invoice_no",
+    "Date": "date",
+    "Discount": "discount",
+    "Invoice Total": "invoice_total",
+    "Item": "item",
+    "Line Amount": "line_amount",
+    "Narration": "narration",
+    "Other Charges": "other_charges",
+    "Overall Discount": "overall_discount",
+    "Payment Ledger": "payment_ledger",
+    "Payment Type": "payment_type",
+    "Quantity": "quantity",
+    "Rate": "rate",
+    "Supplier": "supplier",
+    "Unit": "unit",
+    "VAT": "vat",
+    "Warehouse": "warehouse",
+    "Add Ledger": "add_ledger",
+    "Add Amount": "add_amount",
+    "Less Ledger": "less_ledger",
+    "Less Amount": "less_amount",
+    "Party Name": "supplier",
+    "Purchase Ledger": "purchase_ledger",
+    "Due Date": "due_date",
+    "Disc.": "discount",
+    "Bonus Qty": "bonus_qty"
+  }
+}

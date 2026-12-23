@@ -1,0 +1,5 @@
+Voucher No,Date,Ledger,Debit,Credit,Narration
+JV-101,20/12/2026,Depreciation Expense,5000,,Monthly depreciation adjustment
+JV-101,20/12/2026,Accumulated Depreciation,,5000,Monthly depreciation adjustment
+JV-102,21/12/2026,Prepaid Rent,,12000,Rent prepaid adjustment
+JV-102,21/12/2026,Rent Expense,12000,,Rent prepaid adjustment

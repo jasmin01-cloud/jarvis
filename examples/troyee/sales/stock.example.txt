@@ -1,0 +1,4 @@
+# Stock list for the optional sales stock check: item = quantity.
+Sample Product A = 100
+Sample Product B = 50
+Sample Product C = 20

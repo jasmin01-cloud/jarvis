@@ -1,0 +1,21 @@
+# Known ledger names, one per line (exact Troyee spelling).
+Cash
+Bank - Sample
+Bank - Sample B
+Mobile Banking - Sample
+Sample Supplier A
+Sample Supplier B
+Sample Customer A
+Sample Customer B
+Sample Customer C
+Office Rent
+Electricity Bill
+Delivery Charge Income
+Depreciation Expense
+Accumulated Depreciation
+Prepaid Rent
+Rent Expense
+Salary Expense
+Salary Payable
+Rent Payable
+Electricity Payable

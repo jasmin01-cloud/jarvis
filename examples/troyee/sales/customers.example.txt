@@ -1,0 +1,4 @@
+# Known customer names, one per line (exact Troyee spelling).
+Sample Customer A
+Sample Customer B
+Cash

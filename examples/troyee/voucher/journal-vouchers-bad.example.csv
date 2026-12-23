@@ -1,0 +1,4 @@
+Voucher No,Date,Ledger,Debit,Credit,Narration
+JV-901,20/12/2026,Depreciation Expense,5000,,Intentionally unbalanced - validation must FAIL
+JV-901,20/12/2026,Accumulated Depreciation,,4500,Intentionally unbalanced
+JV-902,21/12/2026,Rent Expense,12000,,Debit only - no credit line, must FAIL

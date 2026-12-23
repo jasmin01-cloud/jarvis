@@ -1,0 +1,28 @@
+{
+  "_comment": "Source column -> JARVIS canonical journal voucher field. Edit left side to match your Excel/PDF headers. Two styles: explicit Ledger + Debit/Credit, or Ledger + Amount + Dr/Cr indicator.",
+  "fields": {
+    "Voucher No": "voucher_no",
+    "Journal Voucher No": "voucher_no",
+    "Voucher Type": "voucher_type",
+    "Date": "date",
+    "Branch": "branch",
+    "Ref No": "ref_no",
+    "Ledger": "ledger",
+    "Ledger Name": "ledger",
+    "Particulars": "ledger",
+    "Debit": "debit",
+    "Credit": "credit",
+    "Amount": "amount",
+    "Dr/Cr": "dr_cr",
+    "Dr Cr": "dr_cr",
+    "Side": "dr_cr",
+    "Narration": "narration",
+    "Description": "line_narration",
+    "Voucher Amount": "voucher_amount",
+    "Voucher_No": "voucher_no",
+    "Transaction_Date": "date",
+    "Voucher_Type": "voucher_type",
+    "Debit_Amount": "debit",
+    "Credit_Amount": "credit"
+  }
+}

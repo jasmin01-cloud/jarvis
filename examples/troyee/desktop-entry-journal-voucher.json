@@ -1,0 +1,21 @@
+{
+  "_PLACEHOLDER": "TROYEE DESKTOP CONFIG SKELETON - NOT READY TO RUN. Fill 'fields' in the exact Tab order of YOUR Troyee entry screen, set first_field_xy from your screen, submit/new-record keys from your version. Do not guess: use a screenshot of the actual screen.",
+  "_entry_type": "journal-voucher",
+  "_note_multi_line": "If one voucher has several lines, confirm how your Troyee screen adds a new line vs a new voucher before live entry; adjust fields/keys accordingly and test with 2-3 vouchers first.",
+  "fields": [
+    "voucher_no",
+    "date",
+    "ledger",
+    "debit",
+    "credit",
+    "narration"
+  ],
+  "first_field_xy": null,
+  "next_key": "tab",
+  "submit_key": null,
+  "new_record_key": null,
+  "start_delay_seconds": 10,
+  "wait_seconds": 1.0,
+  "type_interval": 0.01,
+  "stop_on_error": true
+}

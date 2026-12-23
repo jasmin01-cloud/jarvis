@@ -1,0 +1,7 @@
+# Known party names, one per line (exact Troyee spelling).
+Sample Supplier A
+Sample Supplier B
+Sample Customer A
+Sample Customer B
+Sample Customer C
+Office Rent

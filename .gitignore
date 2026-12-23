@@ -1,0 +1,35 @@
+# গোপন তথ্য — কখনো commit নয়
+.env
+*.env
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# PyInstaller বিল্ড
+build/
+dist/
+*.spec.bak
+
+# JARVIS চালানোর সময় তৈরি ফাইল
+demo_output/
+entry_screenshots/
+jarvis-checkpoint*.json
+jarvis-report*.csv
+entered.csv
+*.checkpoint.json
+*-report.csv
+
+# ব্যক্তিগত ডেটা ও ক্যালিব্রেশন (নিজের PC-র স্ক্রিন অনুযায়ী)
+.jarvis/
+my-*.json
+calibration*.json
+backups/
+
+# অপারেটিং সিস্টেম
+.DS_Store
+Thumbs.db
+desktop.ini

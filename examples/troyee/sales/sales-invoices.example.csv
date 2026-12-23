@@ -1,0 +1,4 @@
+Invoice No,Date,Customer,Sales Ledger,Due Date,Branch,Location,Sales Rep,Payment Type,Item,Unit,Quantity,Rate,Discount,VAT,Line Amount,Bonus Qty,Invoice Total,Narration,Add Ledger,Add Amount,Less Ledger,Less Amount
+SAL-101,20/12/2026,Sample Customer A,Sales A/c,27/12/2026,Main Branch,Main Location,Sample Salesman,Credit,Sample Product A,pcs,10,1250,500,0,12000,0,16500,December sales,Delivery Charge,300,,
+SAL-101,20/12/2026,Sample Customer A,Sales A/c,27/12/2026,Main Branch,Main Location,Sample Salesman,Credit,Sample Product B,pcs,5,800,0,200,4200,1,,,,,,
+SAL-102,21/12/2026,Cash,Sales A/c,21/12/2026,Main Branch,Main Location,,Cash,Sample Product C,box,2,3000,0,0,6000,0,6000,Cash sales,,,,

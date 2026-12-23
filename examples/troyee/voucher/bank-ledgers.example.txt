@@ -1,0 +1,18 @@
+# Bank ledger names for Contra vouchers — PLACEHOLDER, fill in later.
+#
+# এখনো আসল bank ledger-এর নাম জানা নেই, তাই এই ফাইলে শুধু
+# synthetic উদাহরণ আছে। পরে যখন নাম পাবেন, তখন:
+#   1. Troyee-তে ঠিক যে বানানে আছে, হুবহু সেই নাম এক লাইনে একটা
+#      করে নিচে যোগ করুন (এক লাইনে একটি নাম)।
+#   2. একই নাম ledger-types ফাইলে "<নাম> = bank" লাইন হিসেবে
+#      যোগ করুন (--ledger-types-file) — তখন Contra-তে cash/bank
+#      ছাড়া অন্য ledger এলে JARVIS error দিয়ে আটকে দেবে।
+#   3. চাইলে config-এর bank_ledgers_to_add তালিকাতেও নামগুলো
+#      বসিয়ে রাখুন (troyee-desktop-contra.config.json)।
+# Cash লেজারের নাম ইতিমধ্যে জানা: "Cash"।
+#
+# উদাহরণ (synthetic — আসল নাম দিয়ে বদলে নিন):
+# Bank - Sample
+# Bank - Sample B
+# Mobile Banking - Sample
+Cash

@@ -1,0 +1,8 @@
+{
+  "Customer Name": "name",
+  "Mobile": "phone",
+  "Email": "email",
+  "Address": "address",
+  "Amount": "amount",
+  "Date": "date"
+}

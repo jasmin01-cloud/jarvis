@@ -1,0 +1,4 @@
+Bill No,Date,Supplier,Warehouse,Payment Type,Payment Ledger,Item,Unit,Quantity,Rate,Discount,VAT,Line Amount,Other Charges,Overall Discount,Invoice Total,Narration
+PUR-101,20/12/2026,ABC Traders,Main Godown,Credit,,Sample Raw Material,kg,100,450,500,0,44500,250,0,50000,December purchase
+PUR-101,20/12/2026,ABC Traders,Main Godown,Credit,,Packaging Material,pcs,200,25,0,250,5250,,,,December purchase
+PUR-102,21/12/2026,XYZ Supplier,Main Godown,Cash,Cash,Office Stationery,box,10,1200,0,0,12000,0,0,12000,Cash purchase

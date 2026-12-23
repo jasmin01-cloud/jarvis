@@ -1,0 +1,5 @@
+# Known supplier names, one per line. Replace with the EXACT supplier
+# names as they exist in your Troyee company. Unknown names are flagged
+# as warnings (not errors) during purchase validation.
+ABC Traders
+XYZ Supplier

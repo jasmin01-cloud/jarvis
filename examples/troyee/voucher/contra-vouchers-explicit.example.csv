@@ -1,0 +1,5 @@
+Voucher No,Date,Ledger,Debit,Credit,Narration
+CV-201,20/12/2026,Bank - Sample,50000,,Cash deposited to bank
+CV-201,20/12/2026,Cash,,50000,Cash deposited to bank
+CV-202,21/12/2026,Bank - Sample,,20000,Cash withdrawn from bank
+CV-202,21/12/2026,Cash,20000,,Cash withdrawn from bank

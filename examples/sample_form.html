@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>JARVIS sample entry form</title></head>
+<body>
+  <h1>Customer entry (sample form for testing web entry)</h1>
+  <form id="entry-form">
+    <label>Name <input id="name" required></label><br>
+    <label>Phone <input id="phone"></label><br>
+    <label>Email <input id="email" type="email"></label><br>
+    <label>Address <input id="address"></label><br>
+    <label>Amount <input id="amount"></label><br>
+    <label>Date <input id="date"></label><br>
+    <button type="submit">Save</button>
+  </form>
+  <p id="message"></p>
+  <script>
+    document.getElementById('entry-form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      document.getElementById('message').textContent = 'Saved successfully';
+    });
+  </script>
+</body>
+</html>

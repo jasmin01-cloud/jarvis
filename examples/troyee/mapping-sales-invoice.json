@@ -1,0 +1,13 @@
+{
+  "_comment": "Source column -> JARVIS canonical sales field. See examples/troyee/sales/ for the full Sales guide, templates and config skeleton.",
+  "fields": {
+    "Invoice No": "invoice_no",
+    "Date": "date",
+    "Customer": "customer",
+    "Item": "item",
+    "Quantity": "quantity",
+    "Rate": "rate",
+    "Amount": "line_amount",
+    "Narration": "narration"
+  }
+}

@@ -1,0 +1,5 @@
+# One ledger name per line, exactly as in Troyee. Lines starting with # are ignored.
+Cash
+Bank
+Office Rent
+Electricity Bill

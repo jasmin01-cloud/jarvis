@@ -1,0 +1,11 @@
+{
+  "_comment": "Source column -> JARVIS canonical field. Edit left side to match your Excel/PDF headers.",
+  "fields": {
+    "Voucher No": "voucher_no",
+    "Date": "date",
+    "Ledger": "ledger",
+    "Debit": "debit",
+    "Credit": "credit",
+    "Narration": "narration"
+  }
+}

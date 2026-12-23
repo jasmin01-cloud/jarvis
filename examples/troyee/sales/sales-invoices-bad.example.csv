@@ -1,0 +1,4 @@
+Invoice No,Date,Customer,Item,Unit,Quantity,Rate,Discount,VAT,Line Amount,Invoice Total
+SAL-201,20/12/2026,Sample Customer A,Sample Product A,pcs,10,1000,0,0,10000,9000
+SAL-202,21/12/2026,Sample Customer B,Sample Product B,pcs,5,500,0,0,2500,2500
+SAL-201,20/12/2026,Sample Customer A,Sample Product A,pcs,10,1000,0,0,10000,10000

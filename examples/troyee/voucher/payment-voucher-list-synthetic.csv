@@ -1,0 +1,5 @@
+Voucher_No,Transaction_Date,Voucher_Type,Particulars,Description,Debit_Amount,Credit_Amount,Narration
+PV#000101,20/12/2026,Payment,Sample Supplier A,,5000,0,Payment against sample purchase
+PV#000101,20/12/2026,Payment,Cash,,0,5000,Payment against sample purchase
+PV#000102,21/12/2026,Payment,Office Rent,,12000,0,Sample office rent
+PV#000102,21/12/2026,Payment,Cash,,0,12000,Sample office rent

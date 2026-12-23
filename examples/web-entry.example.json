@@ -1,0 +1,17 @@
+{
+  "url": "https://example.com/customers/new",
+  "headless": false,
+  "login_wait_seconds": 0,
+  "fields": {
+    "name": "#name",
+    "phone": "#phone",
+    "email": "#email",
+    "address": "#address",
+    "amount": "#amount",
+    "date": "#date"
+  },
+  "submit_selector": "button[type=submit]",
+  "success_text": "Saved successfully",
+  "wait_ms": 1000,
+  "stop_on_error": true
+}

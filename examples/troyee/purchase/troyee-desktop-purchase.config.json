@@ -1,0 +1,357 @@
+{
+    "_about": "Troyee Enterprise 2.4 Desktop - Purchase Invoice screen config, built from the user's screenshots + workflow video/answers (v0.3.1). Workflow is CONFIRMED: exact name + Enter selection, Enter in last item column, Add/Less popup check at every line end, Save -> Yes dialog, pause before next invoice. relative_xy values are ESTIMATES (fractions of the Purchase Invoice window) - calibrate on your PC: set window_rect [x,y,width,height], exact_match_verification, add_less_popup.detection and net_amount_verification (user_confirm is the safe first choice). Live entry stays blocked while calibration placeholders remain.",
+    "_confirmed_workflow": [
+        "Party Name / Name of Item: dropdown list appears; typing the EXACT name + Enter selects it (both list-pick and type+Enter work; JARVIS uses type_exact_enter with exact-match verification, never a similar name)",
+        "Purchase Ledger auto-fills 'Purchase A/c' after party selection (verify only); Due Date defaults to invoice date; Branch/Location pre-filled (verify only); Buyer = End of List; Ref. Type = End of List (options include Purchase Requisition / Purchase Order / Receive Inventory - leave default)",
+        "Date typed DDMMYYYY (selected text overwritten), displays DD-MM-YYYY",
+        "Item grid: Description left blank; Qty typed as number only (unit suffix auto, e.g. pcs); Rate auto-fills from item but is overtyped (select-all + type); per/Total Amt/Net Total auto (verify); Disc. typed as amount; Batch blank; Bonus Qty default 0",
+        "Enter in last item column moves on; an Add/Less popup (Ledger Name | +/- | Amount, Apply button) can appear after a line / before footer - TIMING UNCERTAIN, plan checks at every line end; no add/less data -> Apply; add/less source entries -> fill rows then Apply",
+        "After the popup focus may go to Narration; next line starts by clicking the next empty Name of Item cell (relative coords, screenshot verify)",
+        "Narration typed in footer; footer Less/Add amounts result from the Add/Less popup (verify only, not typed)",
+        "Save button click -> Yes/No confirmation dialog -> Yes (confirmed)",
+        "After-save screen behaviour UNKNOWN: auto_next_invoice=false, plan pauses for user confirmation before the next invoice",
+        "Safety: exact-name match required; unverifiable selection stops the invoice; Net Amount verified vs source total before Save, mismatch aborts Save"
+    ],
+    "_todo_calibration": [
+        "window_rect: Purchase Invoice window [x, y, width, height] in pixels on your PC (or absolute coordinates) - all relative_xy are screenshot estimates",
+        "exact_match_verification: set 'user_confirm' first (JARVIS pauses, you confirm the exact party/item selected); screenshot_ocr hook later",
+        "add_less_popup.detection: 'user_confirm' first; apply/ledger/sign/amount relative coords are estimates - calibrate against the real popup",
+        "net_amount_verification: 'user_confirm' first (compare Troyee Net Amount with the plan's expected total)",
+        "save_yes_dialog yes_relative_xy is an estimate of the Yes button - calibrate",
+        "After-save behaviour: does a fresh Add screen open after Yes? Confirm during the 1-invoice test, then optionally set auto_next_invoice=true + new_record key/click"
+    ],
+    "add_less_popup": {
+        "_coords_note": "Popup cell/button relative coords are rough estimates - calibrate on the real Add/Less popup.",
+        "_detection_note": "Set 'user_confirm' for the first test, or 'screenshot_region' once calibrated. Popup timing (after a line / before footer) is uncertain - checked at every line end.",
+        "amount_relative_xy": [
+            0.66,
+            0.52
+        ],
+        "apply_key": null,
+        "apply_relative_xy": [
+            0.62,
+            0.62
+        ],
+        "apply_xy": null,
+        "check_each_line_end": true,
+        "detection": null,
+        "enabled": true,
+        "ledger_relative_xy": [
+            0.38,
+            0.52
+        ],
+        "row_height_relative": 0.045,
+        "sign_relative_xy": [
+            0.55,
+            0.52
+        ]
+    },
+    "add_line_key": null,
+    "add_line_method": "enter_last_column_click_next_row",
+    "add_line_relative_xy": null,
+    "add_line_xy": null,
+    "auto_next_invoice": false,
+    "calibration_required": true,
+    "click_each_field": true,
+    "coordinate_mode": "relative",
+    "date_format": "%d%m%Y",
+    "entry_type": "purchase",
+    "exact_match_required": true,
+    "exact_match_verification": null,
+    "footer_fields": [
+        {
+            "action": "type",
+            "field": "narration",
+            "label": "Narration",
+            "relative_xy": [
+                0.39,
+                0.85
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "total_amount",
+            "label": "Total Amount",
+            "note": "auto sum of Net Total; verify before Save",
+            "relative_xy": [
+                0.9,
+                0.81
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "less",
+            "label": "Less",
+            "note": "footer Less results from Add/Less popup (confirmed); verify equals source less_amount, do not type",
+            "relative_xy": [
+                0.9,
+                0.84
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "add",
+            "label": "Add",
+            "note": "footer Add results from Add/Less popup (confirmed); verify equals source add_amount, do not type",
+            "relative_xy": [
+                0.9,
+                0.87
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "net_amount",
+            "label": "Net Amount",
+            "note": "auto Total - Less + Add; MUST equal source invoice total before Save or Save is aborted",
+            "relative_xy": [
+                0.9,
+                0.9
+            ]
+        }
+    ],
+    "header_fields": [
+        {
+            "action": "auto",
+            "field": "invoice_no",
+            "label": "Invoice No",
+            "note": "auto-generated by Troyee (PI#......); verify Add mode, do not type. Source bill no is kept in the report/checkpoint only.",
+            "relative_xy": [
+                0.24,
+                0.07
+            ]
+        },
+        {
+            "action": "type",
+            "field": "date",
+            "format": "%d%m%Y",
+            "label": "Date",
+            "note": "type DDMMYYYY, overwriting selected text (confirmed); displays DD-MM-YYYY",
+            "relative_xy": [
+                0.16,
+                0.11
+            ],
+            "select_all_before_type": true
+        },
+        {
+            "action": "type",
+            "exact_match_required": true,
+            "field": "supplier",
+            "label": "Party Name",
+            "note": "dropdown list; type EXACT party name + Enter (confirmed); verify exact match, stop if unverified",
+            "relative_xy": [
+                0.29,
+                0.15
+            ],
+            "selection_method": "type_exact_enter"
+        },
+        {
+            "action": "verify",
+            "default_value": "Purchase A/c",
+            "field": "purchase_ledger",
+            "label": "Purchase Ledger",
+            "note": "auto-fills 'Purchase A/c' after party selection (confirmed); verify only, stop/report if different",
+            "relative_xy": [
+                0.2,
+                0.19
+            ]
+        },
+        {
+            "action": "verify_or_type",
+            "default_from": "date",
+            "field": "due_date",
+            "format": "%d%m%Y",
+            "label": "Due Date",
+            "note": "defaults to invoice date (confirmed); type only if source due date differs",
+            "relative_xy": [
+                0.16,
+                0.22
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "branch",
+            "label": "Branch",
+            "note": "pre-filled by Troyee; verify only",
+            "relative_xy": [
+                0.28,
+                0.26
+            ]
+        },
+        {
+            "action": "verify",
+            "default_value": "Main Location",
+            "field": "location",
+            "label": "Location",
+            "note": "pre-filled (Main Location); verify only unless source says otherwise",
+            "relative_xy": [
+                0.28,
+                0.3
+            ]
+        },
+        {
+            "action": "skip",
+            "default_value": "End of List",
+            "field": "buyer",
+            "label": "Buyer",
+            "note": "leave as End of List unless a buyer must be selected",
+            "relative_xy": [
+                0.28,
+                0.34
+            ]
+        },
+        {
+            "action": "skip",
+            "default_value": "End of List",
+            "field": "ref_type",
+            "label": "Ref. Type",
+            "note": "leave 'End of List' default (confirmed; options Purchase Requisition/Purchase Order/Receive Inventory not used)",
+            "relative_xy": [
+                0.6,
+                0.07
+            ]
+        }
+    ],
+    "line_fields": [
+        {
+            "action": "type",
+            "exact_match_required": true,
+            "field": "item",
+            "label": "Name of Item",
+            "note": "dropdown list (Item Name + stock Qty); type EXACT item name + Enter (confirmed); verify exact match, stop if unverified",
+            "relative_xy": [
+                0.14,
+                0.46
+            ],
+            "selection_method": "type_exact_enter"
+        },
+        {
+            "action": "skip",
+            "field": "description",
+            "label": "Description",
+            "note": "left blank (confirmed workflow)",
+            "relative_xy": [
+                0.28,
+                0.46
+            ]
+        },
+        {
+            "action": "type",
+            "field": "quantity",
+            "label": "Qty",
+            "note": "type number only; unit suffix (pcs) auto-fills (confirmed)",
+            "relative_xy": [
+                0.38,
+                0.46
+            ],
+            "type_note": true
+        },
+        {
+            "action": "type",
+            "field": "rate",
+            "label": "Rate",
+            "note": "auto-fills from item, overtype with source rate (confirmed)",
+            "relative_xy": [
+                0.44,
+                0.46
+            ],
+            "select_all_before_type": true
+        },
+        {
+            "action": "verify",
+            "field": "per",
+            "label": "per",
+            "note": "unit (pcs) filled by Troyee from item master; verify matches source unit",
+            "relative_xy": [
+                0.49,
+                0.46
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "total_amt",
+            "label": "Total Amt",
+            "note": "auto qty x rate; verify only",
+            "relative_xy": [
+                0.57,
+                0.46
+            ]
+        },
+        {
+            "action": "type",
+            "field": "discount",
+            "label": "Disc.",
+            "note": "Disc. typed as amount (confirmed)",
+            "relative_xy": [
+                0.64,
+                0.46
+            ]
+        },
+        {
+            "action": "verify",
+            "field": "net_total",
+            "label": "Net Total",
+            "note": "auto Total Amt - Disc.; verify equals source line amount",
+            "relative_xy": [
+                0.71,
+                0.46
+            ]
+        },
+        {
+            "action": "skip",
+            "field": "batch",
+            "label": "Batch",
+            "note": "left blank (confirmed workflow)",
+            "relative_xy": [
+                0.79,
+                0.46
+            ]
+        },
+        {
+            "action": "type",
+            "field": "bonus_qty",
+            "label": "Bonus Qty",
+            "note": "default 0; type number only if source has bonus qty",
+            "relative_xy": [
+                0.89,
+                0.46
+            ]
+        }
+    ],
+    "line_row_height_relative": 0.04,
+    "mode": "multi_line_invoice",
+    "net_amount_tolerance": "1.00",
+    "net_amount_verification": null,
+    "new_record_key": null,
+    "new_record_relative_xy": null,
+    "new_record_xy": null,
+    "next_key": "tab",
+    "post_save_behavior": null,
+    "require_net_amount_verification": true,
+    "require_post_save_confirmation": false,
+    "save_key": null,
+    "save_relative_xy": [
+        0.54,
+        0.96
+    ],
+    "save_xy": null,
+    "save_yes_dialog": {
+        "_coords_note": "Yes button relative coord is an estimate - calibrate on the real Yes/No dialog.",
+        "enabled": true,
+        "yes_key": null,
+        "yes_relative_xy": [
+            0.46,
+            0.55
+        ],
+        "yes_xy": null
+    },
+    "screen": "Troyee Enterprise 2.4 - Purchase Invoice (Desktop)",
+    "screenshot_after": "entry_screenshots/purchase-after-{index}.png",
+    "screenshot_before": "entry_screenshots/purchase-before-{index}.png",
+    "selection_confirm_key": "enter",
+    "selection_method": "type_exact_enter",
+    "start_delay_seconds": 10,
+    "stop_on_error": true,
+    "type_interval": 0.01,
+    "wait_seconds": 1.5,
+    "window_rect": null
+}

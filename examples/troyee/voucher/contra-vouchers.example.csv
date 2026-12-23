@@ -1,0 +1,5 @@
+Voucher No,Date,From Ledger,To Ledger,Amount,Transfer Type,Payment Mode,Cheque No,Narration
+CV-101,20/12/2026,Cash,Bank - Sample,50000,Deposit,,,Cash deposited to bank
+CV-102,21/12/2026,Bank - Sample,Cash,20000,Withdrawal,,,Cash withdrawn from bank
+CV-103,22/12/2026,Bank - Sample,Bank - Sample B,30000,Bank Transfer,Cheque,CHEQUE-101,Transfer between bank accounts
+CV-104,22/12/2026,,Bank - Sample,15000,Deposit,,,Deposit with Cash assumed on the other side

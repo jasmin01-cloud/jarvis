@@ -1,0 +1,21 @@
+{
+  "_PLACEHOLDER": "TROYEE WEB CONFIG SKELETON - NOT READY TO RUN. Replace url and every PLACEHOLDER selector with the real CSS selectors from YOUR Troyee web version. Never put password/OTP here; log in yourself during login_wait_seconds.",
+  "_entry_type": "purchase-entry",
+  "url": "PLACEHOLDER_https://your-troyee-web-address/entry-screen",
+  "headless": false,
+  "login_wait_seconds": 60,
+  "fields": {
+    "voucher_no": "PLACEHOLDER_selector_for_voucher_no",
+    "date": "PLACEHOLDER_selector_for_date",
+    "party": "PLACEHOLDER_selector_for_party",
+    "item": "PLACEHOLDER_selector_for_item",
+    "quantity": "PLACEHOLDER_selector_for_quantity",
+    "rate": "PLACEHOLDER_selector_for_rate",
+    "amount": "PLACEHOLDER_selector_for_amount",
+    "narration": "PLACEHOLDER_selector_for_narration"
+  },
+  "submit_selector": "PLACEHOLDER_submit_button_selector",
+  "success_text": "PLACEHOLDER_success_message_text",
+  "wait_ms": 1000,
+  "stop_on_error": true
+}
