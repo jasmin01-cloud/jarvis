@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec — JARVIS v1.1.1 (Windows, onefile, windowed).
+"""PyInstaller spec — JARVIS v1.2.0 (Windows, onefile, windowed).
 
 বিল্ড:  build_exe.bat   অথবা   pyinstaller jarvis.spec
 ফলাফল: dist/JARVIS.exe

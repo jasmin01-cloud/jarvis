@@ -166,6 +166,20 @@ def mail_status(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     }
 
 
+def caldav_available() -> bool:
+    """True when the optional caldav package can be found.
+
+    Never raises: a missing *or broken* optional install (common in
+    a frozen EXE without the package) must not crash startup,
+    doctor, or mail — calendar features just report unavailable.
+    The package itself is imported lazily in _require_caldav.
+    """
+    try:
+        return importlib.util.find_spec("caldav") is not None
+    except Exception:
+        return False
+
+
 def calendar_status(env: Mapping[str, str] | None = None) -> dict[str, Any]:
     cfg = CalendarConfig.from_env(env)
     return {
@@ -173,7 +187,7 @@ def calendar_status(env: Mapping[str, str] | None = None) -> dict[str, Any]:
         "url": cfg.url or "(not set)",
         "user": _masked(cfg.user),
         "password": "(set)" if cfg.password else "(not set)",
-        "caldav_installed": importlib.util.find_spec("caldav") is not None,
+        "caldav_installed": caldav_available(),
         "missing": [name for name, value in (
             ("JARVIS_CALDAV_URL", cfg.url),
             ("JARVIS_CALDAV_USER", cfg.user),
@@ -207,11 +221,18 @@ def _require_caldav(cfg: CalendarConfig):
             "JARVIS_CALDAV_USER ও JARVIS_CALDAV_PASSWORD সেট করুন। "
             "(CalDAV not configured: set JARVIS_CALDAV_URL, "
             "JARVIS_CALDAV_USER and JARVIS_CALDAV_PASSWORD.)")
-    if importlib.util.find_spec("caldav") is None:
+    if not caldav_available():
         raise MailCalError(
             "ক্যালেন্ডারের জন্য caldav প্যাকেজ দরকার: pip install caldav "
             "(Calendar needs the optional package: pip install caldav)")
-    import caldav
+    try:
+        import caldav
+    except Exception as exc:  # broken optional install / frozen EXE
+        raise MailCalError(
+            "caldav প্যাকেজ লোড করা যায়নি — আবার ইনস্টল করুন: "
+            "pip install --force-reinstall caldav "
+            f"(caldav package failed to load: {exc}; reinstall with "
+            "pip install --force-reinstall caldav)") from exc
 
     return caldav
 

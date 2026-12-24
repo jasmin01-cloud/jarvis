@@ -1517,6 +1517,29 @@ def format_voucher_report(report: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------
 # Desktop entry plan (dry-run simulator) + execution
 # --------------------------------------------------------------------------
+def _with_multi_line_defaults(config: dict[str, Any]) -> dict[str, Any]:
+    """Multi-line (>2 ledger lines) safety defaults for every voucher
+    config.  Default is SAFE: ``block`` keeps live entry refused for
+    >2-line vouchers (the extra-line Dr/Cr flow is unverified on the
+    Troyee screen).  Setting ``multi_line_confirm_mode`` to
+    ``"user_confirm"`` (or passing ``--confirm-multi-line``) enables
+    the supervised path: the plan emits per-extra-line steps (ledger
+    dropdown type + Enter + exact-match verify, Dr/Cr handling,
+    amount with select-all overwrite) and execution pauses for user
+    confirmation before the extra lines and at each Dr/Cr prefix.
+    ``"allow"`` skips the initial pause but keeps the Dr/Cr checks.
+    ``multi_line_dr_cr_method``: ``verify_preset_prefix`` (default;
+    user confirms the preset Dr/Cr), ``type_prefix`` (type Dr/Cr
+    before the ledger name) or ``press_key`` (press
+    ``multi_line_dr_cr_key``)."""
+    config.setdefault("multi_line_confirm_mode", "block")
+    config.setdefault("multi_line_dr_cr_method",
+                      "verify_preset_prefix")
+    config.setdefault("multi_line_dr_cr_key", None)
+    config.setdefault("extra_line_amount_select_all", True)
+    return config
+
+
 def default_voucher_desktop_config(voucher_type: str = "payment") \
         -> dict[str, Any]:
     """Troyee 2.4 voucher dialog config from screenshots + videos.
@@ -2405,33 +2428,294 @@ def _plan_voucher(voucher: dict[str, Any],
             line["_enter_after_notes"] = {amount_field:
                 "Enter after first-line amount: contra line "
                 "appears with amount auto-filled, ledger list "
-                "opens (confirmed Receipt video)"}
+                "opens (confirmed Receipt video)"
+                + ("; multi-line voucher: the next line is an "
+                   "extra line, not the final contra — its Dr/Cr "
+                   "prefix and amount are user-confirmed"
+                   if len(lines) > 2 else "")}
+        elif len(lines) > 2:
+            # Extra line beyond the confirmed 2-line flow: amount is
+            # typed (select-all first, in the plan steps) because the
+            # auto-filled contra amount will not match this line.
+            side = "Debit" if amount_field == "debit" else "Credit"
+            line["_field_notes"] = {amount_field:
+                f"type amount in the {side} column (extra line "
+                f"{position + 1} of {len(lines)}: select-all "
+                "overwrites any auto-filled amount; Dr/Cr prefix "
+                "user-confirmed before this line)"}
+            line["_enter_after_notes"] = {amount_field:
+                "Enter after extra-line amount opens the next line "
+                "ledger list (extra-line opening UNVERIFIED; "
+                "user_confirm pause covers it)"
+                if position < len(lines) - 1 else
+                "Enter after last-line amount -> Narration "
+                "(extra-line flow UNVERIFIED; user_confirm)"}
     adapted["lines"] = lines
     if (config or {}).get("append_metadata_to_narration", True):
         adapted["narration"] = voucher.get(
             "effective_narration", voucher.get("narration", ""))
     return adapted
 
+def _multi_line_mode(config: dict[str, Any]) -> str:
+    mode = str(config.get("multi_line_confirm_mode")
+               or "block").strip().lower()
+    return mode if mode in ("block", "user_confirm", "allow") \
+        else "block"
+
+
+def _apply_multi_line_plan(plan: dict[str, Any],
+                           adapted: list[dict[str, Any]],
+                           config: dict[str, Any]) -> dict[str, Any]:
+    """Per-extra-line steps + user_confirm safety for >2-line vouchers.
+
+    The purchase engine already types every ledger line (dropdown
+    type + Enter + exact-match verify, then the amount).  This adds,
+    for each line after the first in a >2-line voucher: a Dr/Cr step
+    (per ``multi_line_dr_cr_method``) before the ledger name, and a
+    select-all before the amount so an auto-filled contra amount is
+    overwritten, never appended to.  In the default ``block`` mode
+    the engine's warn placeholder stays, so live entry is refused.
+    In ``user_confirm``/``allow`` mode the warn step becomes
+    non-blocking and (user_confirm) a pause step is inserted; live
+    entry then still needs the explicit confirm flag/mode — see
+    :func:`enter_vouchers`.
+    """
+    mode = _multi_line_mode(config)
+    method = str(config.get("multi_line_dr_cr_method")
+                 or "verify_preset_prefix").strip().lower()
+    extra_vouchers = [i for i, v in enumerate(adapted)
+                      if len(v.get("lines", [])) > 2]
+    plan["multi_line"] = {
+        "confirm_mode": mode,
+        "dr_cr_method": method,
+        "vouchers_with_extra_lines": extra_vouchers,
+        "requires_confirm": bool(extra_vouchers) and mode == "block",
+    }
+    if not extra_vouchers:
+        return plan
+    warning_text = config.get("multi_line_warning", "")
+    if mode != "block":
+        plan["placeholders_missing"] = [
+            item for item in plan["placeholders_missing"]
+            if item != warning_text]
+    new_steps: list[dict[str, Any]] = []
+    line_counter: dict[int, int] = {}
+    for step in plan["steps"]:
+        index = step["invoice_index"]
+        total_lines = len(adapted[index].get("lines", [])) \
+            if index < len(adapted) else 0
+        is_extra_voucher = total_lines > 2
+        if step["action"] == "warn" and is_extra_voucher:
+            step = {**step, "multi_line": True,
+                    "line_count": total_lines}
+            if mode != "block":
+                step["placeholder"] = False
+                step["note"] = step.get("note", "") + (
+                    " — multi_line_confirm_mode="
+                    f"{mode}: per-extra-line steps follow; "
+                    "execution pauses for user confirmation "
+                    "before the extra lines and at each Dr/Cr "
+                    "prefix (supervised entry)")
+            new_steps.append(step)
+            if mode == "user_confirm":
+                new_steps.append({
+                    "invoice_index": index,
+                    "action": "pause_confirm",
+                    "section": "line",
+                    "multi_line": True,
+                    "verification": "user_confirm",
+                    "note": f"PAUSE: voucher has {total_lines} "
+                            "ledger lines (more than 2). Extra-line "
+                            "Dr/Cr + opening are unverified on "
+                            "Troyee — watch the screen and confirm "
+                            "before JARVIS types the extra lines; "
+                            "answer No to stop this voucher.",
+                })
+            continue
+        if is_extra_voucher and step.get("section") == "line" \
+                and step["action"] == "type" \
+                and step.get("field") == "ledger":
+            line_no = line_counter.get(index, 0)
+            line_counter[index] = line_no + 1
+            step = {**step, "line_no": line_no + 1,
+                    "extra_line": line_no >= 1}
+            if line_no >= 1:
+                line = adapted[index]["lines"][line_no]
+                side = "Dr" if str(line.get("debit", "")).strip() \
+                    not in ("", "0", "0.00") else "Cr"
+                ledger = line.get("ledger", "")
+                if method == "type_prefix":
+                    new_steps.append({
+                        "invoice_index": index, "action": "type",
+                        "section": "line", "field": "dr_cr",
+                        "value": side, "line_no": line_no + 1,
+                        "extra_line": True, "multi_line": True,
+                        "note": f"type Dr/Cr prefix '{side}' before "
+                                f"extra line {line_no + 1} ledger "
+                                f"{ledger!r} "
+                                "(multi_line_dr_cr_method="
+                                "type_prefix; UNVERIFIED on Troyee — "
+                                "confirm at first supervised test)",
+                    })
+                elif method == "press_key":
+                    key = config.get("multi_line_dr_cr_key")
+                    new_steps.append({
+                        "invoice_index": index, "action": "press",
+                        "section": "line", "field": "dr_cr",
+                        "key": key, "line_no": line_no + 1,
+                        "extra_line": True, "multi_line": True,
+                        "placeholder": not key,
+                        "note": f"press Dr/Cr key for '{side}' "
+                                f"before extra line {line_no + 1} "
+                                f"ledger {ledger!r} "
+                                "(multi_line_dr_cr_method=press_key"
+                                + ("" if key else
+                                   "; set multi_line_dr_cr_key")
+                                + ")",
+                    })
+                    if not key and mode != "block":
+                        missing = ("multi_line_dr_cr_key (key that "
+                                   "sets Dr/Cr on an extra voucher "
+                                   "line)")
+                        if missing not in plan["placeholders_missing"]:
+                            plan["placeholders_missing"].append(missing)
+                else:  # verify_preset_prefix (default, safest)
+                    new_steps.append({
+                        "invoice_index": index,
+                        "action": "verify_dr_cr",
+                        "section": "line", "field": "dr_cr",
+                        "expected": side, "ledger": ledger,
+                        "line_no": line_no + 1,
+                        "extra_line": True, "multi_line": True,
+                        "verification": "user_confirm",
+                        "note": f"verify Dr/Cr prefix is '{side}' "
+                                f"for extra line {line_no + 1} "
+                                f"({ledger!r}) — user_confirm; if "
+                                "the preset prefix differs, fix it "
+                                "on the Troyee screen yourself or "
+                                "answer No to stop this voucher",
+                    })
+            new_steps.append(step)
+            continue
+        if is_extra_voucher and step.get("section") == "line" \
+                and step["action"] == "type" \
+                and step.get("field") in ("debit", "credit"):
+            line_no = line_counter.get(index, 1) - 1
+            step = {**step, "line_no": line_no + 1,
+                    "extra_line": line_no >= 1}
+            if line_no >= 1 and config.get(
+                    "extra_line_amount_select_all", True):
+                new_steps.append({
+                    "invoice_index": index, "action": "hotkey",
+                    "section": "line", "field": step["field"],
+                    "key": "ctrl+a", "line_no": line_no + 1,
+                    "extra_line": True, "multi_line": True,
+                    "note": "select-all in the amount cell before "
+                            "typing the extra-line amount (overwrite "
+                            "any auto-filled contra amount; never "
+                            "append to it)",
+                })
+            new_steps.append(step)
+            continue
+        new_steps.append(step)
+    for seq, step in enumerate(new_steps, start=1):
+        step["seq"] = seq
+    plan["steps"] = new_steps
+    plan["placeholders_missing"] = sorted(
+        set(plan["placeholders_missing"]))
+    plan["ready_for_live"] = not plan["placeholders_missing"] \
+        and not any(s.get("placeholder") for s in new_steps)
+    return plan
+
+
 def build_voucher_plan(
     vouchers: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
     voucher_type: str | None = None,
+    confirm_multi_line: bool = False,
 ) -> dict[str, Any]:
     """Exact click/type/key sequence per voucher, for review.
 
     Reuses the purchase plan engine; with the shipped config the
     plan carries calibration [PLACEHOLDER] steps (window_rect,
     verification modes, Yes coords) and ready_for_live is False
-    until calibrated on the user PC.
+    until calibrated on the user PC.  ``confirm_multi_line=True``
+    (CLI ``--confirm-multi-line``) switches >2-line vouchers from
+    the default hard block to the supervised user_confirm path.
     """
     vtype = normalize_voucher_type(voucher_type) or (
         vouchers[0]["voucher_type"] if vouchers else "payment")
-    merged = {**default_voucher_desktop_config(vtype), **(config or {})}
-    plan = build_purchase_plan(
-        [_plan_voucher(v, merged) for v in vouchers], merged,
-        entry_type=vtype)
+    # Multi-line defaults are applied here (not baked into the
+    # shipped screen configs, which mirror the example JSON files);
+    # a user config/calibration profile may override every key.
+    merged = _with_multi_line_defaults(
+        {**default_voucher_desktop_config(vtype), **(config or {})})
+    if confirm_multi_line and _multi_line_mode(merged) == "block":
+        merged["multi_line_confirm_mode"] = "user_confirm"
+    adapted = [_plan_voucher(v, merged) for v in vouchers]
+    plan = build_purchase_plan(adapted, merged, entry_type=vtype)
+    plan = _apply_multi_line_plan(plan, adapted, merged)
     plan["vouchers"] = plan.pop("invoices")
     return plan
+
+
+def _ask_confirm(confirm_fn: Any, prompt: str) -> bool:
+    answer = confirm_fn(prompt) if confirm_fn else input(prompt)
+    if isinstance(answer, bool):
+        return answer
+    return str(answer).strip().lower() in ("y", "yes", "হ্যাঁ", "true")
+
+
+def _execute_voucher_steps(steps: list[dict[str, Any]], gui: Any,
+                           type_interval: float = 0.01,
+                           confirm_fn: Any = None,
+                           stop_fn: Any = None) -> None:
+    """Execute plan steps; multi-line pauses/Dr-Cr checks are handled
+    here with specific prompts, everything else delegates to the
+    purchase executor."""
+    chunk: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        if chunk:
+            _execute_steps(chunk, gui, type_interval=type_interval,
+                           confirm_fn=confirm_fn, stop_fn=stop_fn)
+            chunk.clear()
+
+    for step in steps:
+        if step["action"] == "verify_dr_cr" or (
+                step["action"] == "pause_confirm"
+                and step.get("multi_line")):
+            flush()
+            if stop_fn is not None and stop_fn():
+                raise EntryError(
+                    "Emergency stop pressed / জরুরি স্টপ — multi-line "
+                    "voucher entry halted. Check Troyee before "
+                    "resuming.")
+            if step["action"] == "verify_dr_cr":
+                prompt = (
+                    f"অতিরিক্ত লাইন {step.get('line_no')}: Troyee-তে "
+                    f"Dr/Cr প্রিফিক্স কি '{step.get('expected')}' "
+                    f"({step.get('ledger')!r})? না হলে স্ক্রিনে ঠিক "
+                    "করে তারপর হ্যাঁ বলুন, অথবা No দিয়ে থামুন। "
+                    f"(Extra line {step.get('line_no')}: is the "
+                    f"Dr/Cr prefix '{step.get('expected')}' for "
+                    f"{step.get('ledger')!r}? Fix it on screen "
+                    "first if not, or answer No to stop.) (y/n) ")
+            else:
+                prompt = (
+                    "এই ভাউচারে ২-এর বেশি লাইন আছে। অতিরিক্ত লাইন "
+                    "টাইপ শুরু করব? স্ক্রিনে নজর রাখুন। / This "
+                    "voucher has more than 2 lines; start typing "
+                    "the extra lines under your supervision? (y/n) ")
+            if not _ask_confirm(confirm_fn, prompt):
+                raise EntryError(
+                    "Multi-line voucher stopped by user at the "
+                    "user_confirm pause; nothing was saved for this "
+                    "voucher. / ব্যবহারকারী থামিয়েছেন — এই ভাউচার "
+                    "সেভ হয়নি, Troyee-তে যাচাই করুন।")
+        else:
+            chunk.append(step)
+    flush()
 
 
 def format_voucher_plan(plan: dict[str, Any],
@@ -2473,6 +2757,7 @@ def enter_vouchers(
     gui: Any = None,
     confirm_fn: Any = None,
     stop_fn: Any = None,
+    confirm_multi_line: bool = False,
 ) -> dict[str, Any]:
     """Enter whole vouchers; checkpoint/report per voucher.
 
@@ -2480,12 +2765,17 @@ def enter_vouchers(
     target desktop: execute the plan with pyautogui (``gui``
     injectable for tests); refuses while placeholders are unfilled —
     which, until the voucher screen is calibrated, is always.
+    Vouchers with more than 2 lines additionally need
+    ``confirm_multi_line=True`` (CLI ``--confirm-multi-line``) or a
+    config ``multi_line_confirm_mode`` of ``user_confirm``/``allow``;
+    the default stays blocked.
     """
     target = target.lower()
     config = config or {}
     vtype = normalize_voucher_type(voucher_type) or (
         vouchers[0]["voucher_type"] if vouchers else "payment")
-    plan = build_voucher_plan(vouchers, config, voucher_type=vtype)
+    plan = build_voucher_plan(vouchers, config, voucher_type=vtype,
+                              confirm_multi_line=confirm_multi_line)
     if target == "desktop":
         if not yes:
             raise EntryError(
@@ -2493,6 +2783,16 @@ def enter_vouchers(
                 f"confirmation (--yes). Review the plan first: "
                 f"python -m jarvis {vtype}-plan <file> "
                 "--config <config>")
+        if plan.get("multi_line", {}).get("requires_confirm"):
+            raise EntryError(
+                f"{vtype.capitalize()} voucher(s) with more than 2 "
+                "ledger lines are blocked by default (extra-line "
+                "Dr/Cr flow unverified on Troyee). Review the plan, "
+                "then re-run with --confirm-multi-line for "
+                "supervised user_confirm entry, or set config "
+                "multi_line_confirm_mode='user_confirm'. / "
+                "২-এর বেশি লাইনের ভাউচার ডিফল্টে বন্ধ — "
+                "--confirm-multi-line দিয়ে তত্ত্বাবধানে এন্ট্রি করুন।")
         if not plan["ready_for_live"]:
             raise EntryError(
                 f"Desktop {vtype} voucher config is incomplete — "
@@ -2556,11 +2856,12 @@ def enter_vouchers(
             continue
         try:
             if target == "desktop":
-                _execute_steps(steps_by_voucher.get(index, []), gui,
-                               type_interval=float(
-                                   config.get("type_interval", 0.01)),
-                               confirm_fn=confirm_fn,
-                               stop_fn=stop_fn)
+                _execute_voucher_steps(
+                    steps_by_voucher.get(index, []), gui,
+                    type_interval=float(
+                        config.get("type_interval", 0.01)),
+                    confirm_fn=confirm_fn,
+                    stop_fn=stop_fn)
                 effects = ("ledger effects" if vtype == "journal"
                            else "cash/bank ledger effects"
                            if vtype == "contra"

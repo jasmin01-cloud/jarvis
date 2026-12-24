@@ -22,9 +22,12 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from .config import (
+    DEFAULT_GEMINI_FALLBACK_MODELS,
     DEFAULT_GEMINI_MODEL,
+    DEFAULT_OPENROUTER_FREE_MODELS,
     DEFAULT_OPENROUTER_MODEL,
     Settings,
+    parse_model_list,
     default_env_path,
     normalize_language,
     parse_provider_order,
@@ -32,9 +35,14 @@ from .config import (
     save_env,
 )
 
-GEMINI_MODELS = ("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
-OPENROUTER_MODELS = ("openai/gpt-4o-mini", "openai/gpt-4o",
-                     "google/gemini-2.5-flash",
+GEMINI_MODELS = ("gemini-2.5-flash", "gemini-flash-latest",
+                 "gemini-2.5-pro", "gemini-2.0-flash",
+                 "gemini-1.5-flash")
+OPENROUTER_MODELS = ("openai/gpt-4o-mini", "openrouter/free",
+                     "meta-llama/llama-3.3-70b-instruct:free",
+                     "google/gemini-2.0-flash-exp:free",
+                     "deepseek/deepseek-chat-v3-0324:free",
+                     "openai/gpt-4o", "google/gemini-2.5-flash",
                      "anthropic/claude-3.5-haiku")
 PROVIDER_ORDER_CHOICES = (
     ("gemini,openrouter", "Gemini আগে, OpenRouter fallback"),
@@ -60,6 +68,12 @@ LABELS = {
     "gemini_model": {"bn": "Gemini মডেল", "en": "Gemini model"},
     "openrouter_model": {"bn": "OpenRouter মডেল",
                          "en": "OpenRouter model"},
+    "gemini_models": {
+        "bn": "Gemini fallback মডেল (কমা দিয়ে; 404 হলে এগুলো চেষ্টা হবে)",
+        "en": "Gemini fallback models (comma-separated, tried on 404)"},
+    "openrouter_models": {
+        "bn": "OpenRouter free/fallback মডেল (কমা দিয়ে; ক্রেডিট না থাকলে)",
+        "en": "OpenRouter free/fallback models (comma-separated)"},
     "provider_order": {"bn": "কোন AI আগে চেষ্টা করবে",
                        "en": "Provider order (first, then fallback)"},
     "language": {"bn": "ভাষা / Language", "en": "Language / ভাষা"},
@@ -153,6 +167,8 @@ def setup_status(settings: Settings | None = None,
         "openrouter_key": current.masked(current.openrouter_api_key),
         "gemini_model": current.gemini_model,
         "openrouter_model": current.openrouter_model,
+        "gemini_models": list(current.gemini_models),
+        "openrouter_models": list(current.openrouter_models),
         "provider": current.provider,
         "provider_order": list(current.provider_order),
         "language": current.language,
@@ -181,6 +197,8 @@ def values_from_settings(settings: Settings) -> dict[str, Any]:
         "openrouter_key_hint": settings.masked(settings.openrouter_api_key),
         "gemini_model": settings.gemini_model,
         "openrouter_model": settings.openrouter_model,
+        "gemini_models": ",".join(settings.gemini_models),
+        "openrouter_models": ",".join(settings.openrouter_models),
         "provider": settings.provider,
         "provider_order": ",".join(settings.provider_order),
         "language": settings.language,
@@ -194,37 +212,31 @@ def values_from_settings(settings: Settings) -> dict[str, Any]:
 def default_tester(settings: Settings) -> dict[str, dict[str, Any]]:
     """Ping each configured provider through the LLM router.
 
-    Each provider is tested in isolation (a Settings carrying only that
-    key), so the router's fallback cannot mask a broken key. Returns
-    ``{provider: {ok, message}}``; messages never contain the key.
+    Uses :meth:`jarvis.llm.LLMRouter.test_connection`, which tests
+    each provider in isolation (the other provider cannot mask a
+    broken key) but does try that provider's fallback models — so a
+    Gemini 404 falls back to a working flash model and an OpenRouter
+    402 falls back to a free model. Returns ``{provider: {ok,
+    skipped, message, model, working_model, error_kind, warnings}}``;
+    messages are Bengali-first and never contain the key.
+    :func:`apply_setup` saves a reported ``working_model`` as the
+    chosen model.
     """
     from .llm import LLMRouter
 
-    results: dict[str, dict[str, Any]] = {}
-    for name in ("gemini", "openrouter"):
-        key = getattr(settings, f"{name}_api_key")
-        if not key:
-            results[name] = {"ok": False, "skipped": True,
-                             "message": "key বসানো নেই / no key set"}
-            continue
-        isolated = Settings(
-            gemini_api_key=key if name == "gemini" else "",
-            openrouter_api_key=key if name == "openrouter" else "",
-            gemini_model=settings.gemini_model,
-            openrouter_model=settings.openrouter_model,
-            provider=name,
-            request_timeout=min(settings.request_timeout, 30),
-            language=settings.language)
-        try:
-            reply = LLMRouter(isolated).ask(
-                "Reply with the single word: ok", provider=name)
-            results[name] = {"ok": True,
-                             "message": f"সংযোগ ঠিক আছে / connected "
-                                        f"(reply: {reply[:40]!r})"}
-        except Exception as exc:  # network / HTTP / bad key
-            results[name] = {"ok": False,
-                             "message": f"সংযোগ ব্যর্থ / failed: {exc}"}
-    return results
+    probe = Settings(
+        gemini_api_key=settings.gemini_api_key,
+        openrouter_api_key=settings.openrouter_api_key,
+        gemini_model=settings.gemini_model,
+        openrouter_model=settings.openrouter_model,
+        gemini_models=list(settings.gemini_models),
+        openrouter_models=list(settings.openrouter_models),
+        model_cache_file=settings.model_cache_file,
+        provider=settings.provider,
+        provider_order=list(settings.provider_order),
+        request_timeout=min(settings.request_timeout, 30),
+        language=settings.language)
+    return LLMRouter(probe).test_connection()["providers"]
 
 
 def _normalise_test_results(raw: Any) -> dict[str, dict[str, Any]]:
@@ -236,7 +248,15 @@ def _normalise_test_results(raw: Any) -> dict[str, dict[str, Any]]:
                 results[str(name)] = {
                     "ok": bool(value.get("ok")),
                     "skipped": bool(value.get("skipped")),
-                    "message": str(value.get("message", ""))}
+                    "message": str(value.get("message", "")),
+                    "model": value.get("working_model")
+                    or value.get("model"),
+                    "working_model": value.get("working_model")
+                    or value.get("model"),
+                    "configured_model": value.get("configured_model"),
+                    "error_kind": value.get("error_kind"),
+                    "status_code": value.get("status_code"),
+                    "warnings": list(value.get("warnings") or [])}
             else:
                 results[str(name)] = {"ok": bool(value), "skipped": False,
                                       "message": str(value)}
@@ -258,6 +278,7 @@ def apply_setup(values: Mapping[str, Any],
     ``values`` keys: ``gemini_api_key``, ``openrouter_api_key`` (blank =
     keep the saved key; ``clear_gemini_key``/``clear_openrouter_key``
     true = remove it), ``gemini_model``, ``openrouter_model``,
+    ``gemini_models``/``openrouter_models`` (fallback lists),
     ``provider_order`` (or legacy ``provider``), ``language``
     (bn/en or bn-BD/en-US), ``master_data_dir``, ``profiles_dir``,
     ``reports_dir``, ``request_timeout``.
@@ -316,6 +337,14 @@ def apply_setup(values: Mapping[str, Any],
         openrouter_model=text("openrouter_model",
                               existing.openrouter_model)
         or DEFAULT_OPENROUTER_MODEL,
+        gemini_models=parse_model_list(
+            values.get("gemini_models") or existing.gemini_models,
+            DEFAULT_GEMINI_FALLBACK_MODELS),
+        openrouter_models=parse_model_list(
+            values.get("openrouter_models")
+            or existing.openrouter_models,
+            DEFAULT_OPENROUTER_FREE_MODELS),
+        model_cache_file=existing.model_cache_file,
         provider=provider,
         provider_order=order,
         request_timeout=timeout,
@@ -357,6 +386,7 @@ def apply_setup(values: Mapping[str, Any],
         "warnings": warnings,
         "needs_setup": not settings.has_any_key,
         "test_results": None,
+        "selected_models": {},
     }
     if test:
         run_tester = tester or default_tester
@@ -368,6 +398,37 @@ def apply_setup(values: Mapping[str, Any],
                 "connection": {"ok": False, "skipped": False,
                                "message": f"পরীক্ষা ব্যর্থ / test "
                                           f"failed: {exc}"}}
+        # Auto-select: if a provider only worked via a fallback model
+        # (Gemini 404 -> flash-latest, OpenRouter 402 -> free model),
+        # save that working model name as the chosen model so later
+        # chats go straight to it. Only model names are written here;
+        # keys were already saved through the normal .env flow above.
+        selected: dict[str, str] = {}
+        for name, env_key in (("gemini", "GEMINI_MODEL"),
+                              ("openrouter", "OPENROUTER_MODEL")):
+            outcome = (result["test_results"] or {}).get(name) or {}
+            working = str(outcome.get("working_model") or "").strip()
+            if outcome.get("ok") and working and working != getattr(
+                    settings, f"{name}_model"):
+                setattr(settings, f"{name}_model", working)
+                selected[env_key] = working
+                result["selected_models"][name] = working
+                warnings.append(
+                    f"{name}: '{working}' মডেলটি কাজ করেছে, সেটাই "
+                    "সেভ করা হলো / working model auto-selected and "
+                    "saved")
+        if selected:
+            try:
+                save_env(selected, path)
+            except OSError as exc:
+                warnings.append(
+                    f"কাজ করা মডেল সেভ করা যায়নি: {exc} / could not "
+                    "save the working model")
+            else:
+                if update_environ:
+                    os.environ.update(selected)
+            result["summary"] = settings.summary()
+            result["warnings"] = warnings
     return result
 
 
@@ -397,6 +458,12 @@ def create_setup_widgets(parent: Any,
     frame = ttk.Frame(parent, padding=12)
     frame.columnconfigure(1, weight=1)
 
+    for _key, _default in (
+            ("gemini_models", DEFAULT_GEMINI_FALLBACK_MODELS),
+            ("openrouter_models", DEFAULT_OPENROUTER_FREE_MODELS)):
+        _value = values.get(_key)
+        values[_key] = ",".join(parse_model_list(_value, _default)) \
+            if _value else ",".join(_default)
     vars_: dict[str, Any] = {
         "gemini_api_key": tk.StringVar(value=""),
         "openrouter_api_key": tk.StringVar(value=""),
@@ -405,6 +472,9 @@ def create_setup_widgets(parent: Any,
         "openrouter_model": tk.StringVar(
             value=values.get("openrouter_model",
                              DEFAULT_OPENROUTER_MODEL)),
+        "gemini_models": tk.StringVar(value=values["gemini_models"]),
+        "openrouter_models": tk.StringVar(
+            value=values["openrouter_models"]),
         "provider_order": tk.StringVar(
             value=values.get("provider_order", "gemini,openrouter")),
         "language": tk.StringVar(value=values.get("language", lang)),
@@ -447,6 +517,12 @@ def create_setup_widgets(parent: Any,
     add_row("openrouter_model",
             ttk.Combobox(frame, textvariable=vars_["openrouter_model"],
                          values=list(OPENROUTER_MODELS)))
+    # Editable fallback lists: Gemini models tried on 404, OpenRouter
+    # free models tried when there are no credits (402).
+    add_row("gemini_models",
+            ttk.Entry(frame, textvariable=vars_["gemini_models"]))
+    add_row("openrouter_models",
+            ttk.Entry(frame, textvariable=vars_["openrouter_models"]))
 
     order_frame = ttk.Frame(frame)
     order_labels = {value: text for value, text in PROVIDER_ORDER_CHOICES}
@@ -506,6 +582,13 @@ def create_setup_widgets(parent: Any,
         for name, outcome in (result["test_results"] or {}).items():
             mark = "✓" if outcome["ok"] else "✗"
             lines.append(f"{mark} {name}: {outcome['message']}")
+            for warning in outcome.get("warnings") or []:
+                lines.append(f"  ⚠ {warning}")
+        # Show the auto-selected working model in the form.
+        for name, model in (result.get("selected_models")
+                            or {}).items():
+            if f"{name}_model" in vars_:
+                vars_[f"{name}_model"].set(model)
         status.set("\n".join(lines))
         # Never keep typed keys sitting in the form after saving.
         vars_["gemini_api_key"].set("")

@@ -14,6 +14,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from . import __version__
 from .accounting import format_accounting_report, validate_accounting
@@ -52,6 +53,9 @@ from .sales import (
     format_sales_report,
     validate_sales,
 )
+from .bankrec import BankRecError
+from .maintenance import MaintenanceError
+from .masterdata import MasterDataError
 from .skills import list_skills, set_skill
 from .voucher import (
     build_voucher_plan,
@@ -92,6 +96,25 @@ def _entry_stop_and_summary(args, summary):
     if summary_path:
         print(f"Summary: {summary_path}")
     return info
+
+
+def _maybe_report_pdf(args) -> None:
+    """--report-pdf: PDF summary beside the CSV entry report."""
+    output = getattr(args, "report_pdf", None)
+    if not output:
+        return
+    from .maintenance import entry_report_pdf
+
+    report = getattr(args, "report", None)
+    if not report or not Path(report).exists():
+        print("PDF report skipped: no CSV entry report to summarise "
+              "(--report).")
+        return
+    result = entry_report_pdf(report, output)
+    print(f"PDF report: {result['path']} ({result['pages']} page(s))"
+          + (" — Bengali text shown with English labels/placeholders "
+             "in the PDF; CSV/TXT report has the full text"
+             if result["bengali_fallback"] else ""))
 
 
 def _load_module_config(args, module: str) -> dict:
@@ -247,6 +270,8 @@ def run_sales_check(args, records) -> dict:
         known_ledgers=load_known_ledgers(args),
         known_stock=load_stock_file(getattr(args, "stock_file", None)),
         tolerance=getattr(args, "tolerance", "1.00") or "1.00",
+        vat_percent_base=getattr(args, "vat_percent_base", "gross")
+        or "gross",
     )
     print("\n" + format_sales_report(report))
     return report
@@ -325,6 +350,21 @@ def cmd_doctor(_args) -> int:
         print(f"  Voice: {voice}")
     except Exception as exc:  # doctor must never crash
         print(f"  (extra status unavailable: {exc})")
+    try:
+        from .maintenance import format_features
+
+        print()
+        print(format_features())
+    except Exception as exc:  # doctor must never crash
+        print(f"  (optional-feature status unavailable: {exc})")
+    return 0
+
+
+def cmd_features(_args) -> int:
+    """Optional-feature availability + exact install commands."""
+    from .maintenance import format_features
+
+    print(format_features())
     return 0
 
 
@@ -445,6 +485,7 @@ def cmd_enter(args) -> int:
     print(f"\nDone. success={summary['success']} failed={summary['failed']} "
           f"skipped={summary['skipped']} total={summary['total']}")
     _entry_stop_and_summary(args, summary)
+    _maybe_report_pdf(args)
     if args.report:
         print(f"Report: {args.report}")
     if args.checkpoint:
@@ -502,6 +543,7 @@ def cmd_enter_purchase(args, records) -> int:
           f"failed={summary['failed']} skipped={summary['skipped']} "
           f"total={summary['total']}")
     _entry_stop_and_summary(args, summary)
+    _maybe_report_pdf(args)
     if args.report:
         print(f"Report: {args.report}")
     if args.checkpoint:
@@ -570,6 +612,7 @@ def cmd_enter_sales(args, records) -> int:
           f"failed={summary['failed']} skipped={summary['skipped']} "
           f"total={summary['total']}")
     _entry_stop_and_summary(args, summary)
+    _maybe_report_pdf(args)
     if args.report:
         print(f"Report: {args.report}")
     if args.checkpoint:
@@ -600,8 +643,10 @@ def cmd_enter_voucher(args, records) -> int:
     config = _load_module_config(args, voucher_type)
     vouchers = report["vouchers"]
     if getattr(args, "plan_only", False):
-        plan = build_voucher_plan(vouchers, config,
-                                  voucher_type=voucher_type)
+        plan = build_voucher_plan(
+            vouchers, config, voucher_type=voucher_type,
+            confirm_multi_line=getattr(args, "confirm_multi_line",
+                                       False))
         print("\n" + format_voucher_plan(plan, vouchers))
         return 0
     if not args.yes:
@@ -630,6 +675,7 @@ def cmd_enter_voucher(args, records) -> int:
         voucher_type=voucher_type,
         yes=args.yes,
         stop_fn=make_stop_fn(),
+        confirm_multi_line=getattr(args, "confirm_multi_line", False),
     )
     try:
         with Store(getattr(args, "db", None)) as store:
@@ -644,6 +690,7 @@ def cmd_enter_voucher(args, records) -> int:
           f"failed={summary['failed']} skipped={summary['skipped']} "
           f"total={summary['total']}")
     _entry_stop_and_summary(args, summary)
+    _maybe_report_pdf(args)
     if args.report:
         print(f"Report: {args.report}")
     if args.checkpoint:
@@ -658,8 +705,9 @@ def cmd_voucher_plan(args) -> int:
     voucher_type = args.entry_type
     report = run_voucher_check(args, records, voucher_type=voucher_type)
     config = _load_module_config(args, voucher_type)
-    plan = build_voucher_plan(report["vouchers"], config,
-                              voucher_type=voucher_type)
+    plan = build_voucher_plan(
+        report["vouchers"], config, voucher_type=voucher_type,
+        confirm_multi_line=getattr(args, "confirm_multi_line", False))
     print("\n" + format_voucher_plan(plan, report["vouchers"]))
     return 0 if report["ok"] else 2
 
@@ -735,6 +783,172 @@ def cmd_master_import(args) -> int:
                         f"+{len(result['added'])}")
     except Exception:
         pass
+    return 0
+
+
+def cmd_bankrec(args) -> int:
+    """Bank reconciliation: statement vs book entries."""
+    from .bankrec import (format_bankrec_report, reconcile_files,
+                          write_bankrec_csv)
+
+    report = reconcile_files(
+        args.statement, args.book,
+        bank_ledger=getattr(args, "bank_ledger", None),
+        date_window_days=args.date_window,
+        tolerance=args.tolerance,
+        opening_balance=getattr(args, "opening_balance", None),
+        book_opening_balance=getattr(args, "book_opening_balance",
+                                     None))
+    print(format_bankrec_report(report))
+    output = getattr(args, "report", None)
+    if getattr(args, "bankrec_action", None) == "report" and not output:
+        output = "bankrec-report.csv"
+    if output:
+        write_bankrec_csv(report, output)
+        print(f"\nCSV report: {output}")
+    if getattr(args, "pdf", None):
+        from .maintenance import write_pdf_report
+
+        result = write_pdf_report(
+            args.pdf, "JARVIS bank reconciliation",
+            format_bankrec_report(report).splitlines(),
+            subtitle=f"{args.statement} vs {args.book}")
+        print(f"PDF report: {result['path']} "
+              f"({result['pages']} page(s))")
+    if getattr(args, "json", False):
+        print(json.dumps(report, ensure_ascii=False, indent=2,
+                         default=str))
+    return 0 if report["summary"]["reconciled"] else 2
+
+
+def _load_env_file() -> None:
+    """Load .env into the environment (JARVIS_UPDATE_*, data dirs)."""
+    try:
+        Settings.from_env()
+    except Exception:
+        pass
+
+
+def _maintenance_sources(args) -> dict:
+    sources = {}
+    for attr, key in (("env_file", "env_file"), ("db", "db_file"),
+                      ("master_dir", "master_dir"),
+                      ("profiles_dir", "profiles_dir"),
+                      ("reports_dir", "reports_dir")):
+        value = getattr(args, attr, None)
+        if value:
+            sources[key] = value
+    return sources
+
+
+def cmd_backup(args) -> int:
+    _load_env_file()
+    from .maintenance import create_backup
+
+    if args.include_secrets:
+        print("⚠️ --include-secrets: ব্যাকআপে আসল .env সিক্রেট "
+              "(API key/password) থাকবে — শেয়ার করবেন না! / "
+              "WARNING: this backup will contain real .env secrets. "
+              "Do not share it.")
+    output = args.output or (
+        "jarvis-backup-"
+        + __import__("datetime").datetime.now().strftime(
+            "%Y%m%d-%H%M%S") + ".zip")
+    result = create_backup(
+        output, include_secrets=args.include_secrets,
+        overwrite=args.force, sources=_maintenance_sources(args) or None)
+    print(f"ব্যাকআপ তৈরি / Backup created: {result['path']} "
+          f"({result['files']} file(s), manifest + checksums inside)")
+    for note in result["notes"]:
+        print(f"  note: {note}")
+    if result.get("warning"):
+        print(result["warning"])
+    else:
+        print("সিক্রেট ছাড়া ব্যাকআপ (.env-এর গোপন মান বাদ) / "
+              "Secret-safe backup (no .env secret values inside).")
+    return 0
+
+
+def cmd_restore(args) -> int:
+    _load_env_file()
+    from .maintenance import restore_backup, verify_backup
+
+    if getattr(args, "verify_only", False):
+        check = verify_backup(args.backup)
+        manifest = check["manifest"]
+        print(f"Backup: {check['path']} | JARVIS "
+              f"{manifest.get('jarvis_version')} | created "
+              f"{manifest.get('created_at')} | "
+              f"{len(manifest.get('files', []))} file(s) | "
+              f"secrets included: {manifest.get('include_secrets')}")
+        if check["ok"]:
+            print("✅ যাচাই ঠিক আছে (manifest + checksum) / "
+                  "Verification OK.")
+            return 0
+        for problem in check["problems"]:
+            print(f"  PROBLEM: {problem}")
+        return 2
+    result = restore_backup(
+        args.backup, confirmed=args.yes,
+        destinations=_maintenance_sources(args) or None)
+    print(f"Restore সম্পন্ন / Restored from {result['path']}:")
+    for path in result["restored"]:
+        print(f"  {path}")
+    for path in result["backed_up_existing"]:
+        print(f"  (previous file kept as {path})")
+    return 0
+
+
+def cmd_update_check(args) -> int:
+    _load_env_file()
+    from .maintenance import check_for_update
+
+    result = check_for_update(source=getattr(args, "source", None))
+    print(result["message_bn"])
+    print(result["message_en"])
+    if result.get("notes"):
+        print(result["notes"])
+    # Offline / not configured is not a failure of JARVIS itself.
+    return 0
+
+
+def cmd_report_pdf(args) -> int:
+    from .maintenance import entry_report_pdf
+
+    result = entry_report_pdf(args.report, args.output,
+                              title=args.title)
+    print(f"PDF report: {result['path']} ({result['pages']} page(s))"
+          + (" — Bengali text shown with English labels/placeholders "
+             "in the PDF (no Bengali font embedded); the CSV/TXT "
+             "report has the full text"
+             if result["bengali_fallback"] else ""))
+    return 0
+
+
+def cmd_master(args) -> int:
+    _load_env_file()
+    """Master-data editor: list/add/remove party/item/ledger/bank."""
+    from .maintenance import master_add, master_list, master_remove
+
+    if args.master_action == "list":
+        result = master_list(args.kind, master_dir=args.master_dir,
+                             file=args.file)
+        print(f"Master {args.kind} ({result['total']}) — "
+              f"{result['path']}")
+        for name in result["names"]:
+            print(f"  {name}")
+        return 0
+    if args.master_action == "add":
+        result = master_add(args.kind, args.names,
+                            master_dir=args.master_dir, file=args.file)
+        print(f"Master {args.kind}: added {result['added']}, "
+              f"already known {result['skipped']}, "
+              f"total {result['total']} -> {result['path']}")
+        return 0
+    result = master_remove(args.kind, args.names,
+                           master_dir=args.master_dir, file=args.file)
+    print(f"Master {args.kind}: removed {result['removed']}, "
+          f"total {result['total']} -> {result['path']}")
     return 0
 
 
@@ -1275,6 +1489,17 @@ def build_parser() -> argparse.ArgumentParser:
                             "Voucher List export (already-entered "
                             "data) — only for loading into another "
                             "company/database")
+        p.add_argument("--vat-percent-base", default="gross",
+                       choices=["gross", "net"],
+                       help="Sales: a VAT percent applies to gross "
+                            "(qty x rate, default) or net (gross "
+                            "minus discount); the plan types the "
+                            "computed VAT amount")
+        p.add_argument("--confirm-multi-line", action="store_true",
+                       help="Voucher: allow >2-line vouchers via "
+                            "supervised user_confirm entry (pause + "
+                            "Dr/Cr check per extra line); blocked "
+                            "by default")
 
     preview = sub.add_parser("preview", help="Preview records before entry")
     add_document_args(preview)
@@ -1363,6 +1588,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "and enter nothing")
     enter.add_argument("--db", help="SQLite DB path for audit log "
                                     "(default ~/.jarvis/jarvis.db)")
+    enter.add_argument("--report-pdf",
+                       help="Also write a PDF summary of the entry "
+                            "report to this path")
     enter.set_defaults(func=cmd_enter)
 
     demo = sub.add_parser("sample-run", aliases=["demo"],
@@ -1719,6 +1947,137 @@ def build_parser() -> argparse.ArgumentParser:
                            help="Export ready entry config JSON")
     calib_wiz.set_defaults(func=cmd_calibrate_wizard)
 
+    sub.add_parser(
+        "features",
+        help="Optional features (Playwright/CalDAV/voice/OCR...) "
+             "status + install commands").set_defaults(
+        func=cmd_features)
+
+    bankrec_cmd = sub.add_parser(
+        "bankrec",
+        help="Bank reconciliation: match a bank statement against "
+             "book entries")
+    bankrec_sub = bankrec_cmd.add_subparsers(
+        dest="bankrec_action", required=True)
+    for _action, _help in (
+            ("match", "Match statement vs book, print summary"),
+            ("report", "Match and write a CSV report "
+                       "(default bankrec-report.csv)")):
+        _p = bankrec_sub.add_parser(_action, help=_help)
+        _p.add_argument("statement",
+                        help="Bank statement .csv/.xlsx/.xls "
+                             "(date, description, debit/withdrawal, "
+                             "credit/deposit, balance; Bengali "
+                             "headers/digits OK)")
+        _p.add_argument("book",
+                        help="Book entries: voucher list/register "
+                             "export or simple date/ledger/debit/"
+                             "credit file")
+        _p.add_argument("--bank-ledger",
+                        help="Only book lines for this exact bank "
+                             "ledger (for a full voucher list)")
+        _p.add_argument("--date-window", type=int, default=3,
+                        help="Match dates within this many days "
+                             "(default 3)")
+        _p.add_argument("--tolerance", default="0.01",
+                        help="Amount match tolerance (default 0.01)")
+        _p.add_argument("--opening-balance",
+                        help="Statement opening balance (default: "
+                             "derived from the balance column)")
+        _p.add_argument("--book-opening-balance",
+                        help="Book opening balance (default: same "
+                             "as statement opening)")
+        _p.add_argument("--report",
+                        help="Write the reconciliation CSV report "
+                             "to this path")
+        _p.add_argument("--pdf",
+                        help="Also write a PDF reconciliation "
+                             "summary to this path")
+        _p.add_argument("--json", action="store_true",
+                        help="Also print the full report as JSON")
+    bankrec_cmd.set_defaults(func=cmd_bankrec)
+
+    def add_maintenance_paths(p):
+        p.add_argument("--env-file", help=".env file path")
+        p.add_argument("--db", help="Memory DB path")
+        p.add_argument("--master-dir", help="Master-data folder")
+        p.add_argument("--profiles-dir",
+                       help="Calibration profiles folder")
+        p.add_argument("--reports-dir", help="Reports folder")
+
+    backup_cmd = sub.add_parser(
+        "backup",
+        help="Back up settings (secret-safe), memory DB, master "
+             "data, calibration profiles and reports to a zip")
+    backup_cmd.add_argument("--output",
+                            help="Backup zip path (default "
+                                 "jarvis-backup-<timestamp>.zip)")
+    backup_cmd.add_argument(
+        "--include-secrets", action="store_true",
+        help="Include the real .env WITH secrets (API keys/"
+             "passwords) — never share such a backup")
+    backup_cmd.add_argument("--force", action="store_true",
+                            help="Overwrite an existing backup file")
+    add_maintenance_paths(backup_cmd)
+    backup_cmd.set_defaults(func=cmd_backup)
+
+    restore_cmd = sub.add_parser(
+        "restore",
+        help="Restore a JARVIS backup zip (checksum-verified; "
+             "needs --yes)")
+    restore_cmd.add_argument("backup", help="Backup zip path")
+    restore_cmd.add_argument("--yes", action="store_true",
+                             help="Confirm restore (existing files "
+                                  "are kept as .bak-<timestamp>)")
+    restore_cmd.add_argument("--verify-only", action="store_true",
+                             help="Only verify manifest + checksums, "
+                                  "write nothing")
+    add_maintenance_paths(restore_cmd)
+    restore_cmd.set_defaults(func=cmd_restore)
+
+    update_cmd = sub.add_parser(
+        "update-check",
+        help="Check for a newer JARVIS version (read-only; never "
+             "downloads anything)")
+    update_cmd.add_argument(
+        "--source",
+        help="Version file URL or local path (default: "
+             "JARVIS_UPDATE_URL / JARVIS_UPDATE_FILE from .env)")
+    update_cmd.set_defaults(func=cmd_update_check)
+
+    report_pdf_cmd = sub.add_parser(
+        "report-pdf",
+        help="Write a PDF summary from an entry report CSV")
+    report_pdf_cmd.add_argument("report", help="Entry report CSV")
+    report_pdf_cmd.add_argument("--output", required=True,
+                                help="PDF output path")
+    report_pdf_cmd.add_argument("--title",
+                                default="JARVIS entry report")
+    report_pdf_cmd.set_defaults(func=cmd_report_pdf)
+
+    master_cmd = sub.add_parser(
+        "master",
+        help="Master-data editor: list/add/remove party/item/"
+             "ledger/bank names")
+    master_sub = master_cmd.add_subparsers(dest="master_action",
+                                           required=True)
+    for _action in ("list", "add", "remove"):
+        _p = master_sub.add_parser(_action, help=f"{_action} names")
+        _p.add_argument(
+            "--kind", default="ledger",
+            choices=["party", "customer", "supplier", "item",
+                     "ledger", "bank", "sales_ledger", "stock"])
+        _p.add_argument("--master-dir",
+                        help="Master-data folder (default from "
+                             "settings)")
+        _p.add_argument("--file",
+                        help="Master list file (overrides "
+                             "--kind/--master-dir)")
+        if _action != "list":
+            _p.add_argument("names", nargs="+",
+                            help="Name(s); quote names with spaces")
+    master_cmd.set_defaults(func=cmd_master)
+
     gui = sub.add_parser("gui", help="Open the JARVIS desktop app (Tkinter GUI)")
     gui.set_defaults(func=lambda a: __import__("jarvis.gui", fromlist=["run_gui"]).run_gui() or 0)
     return parser
@@ -1740,7 +2099,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return args.func(args)
     except (DocumentError, EntryError, LLMError, ComputerError, ValueError,
-            VoiceError, VisionError, CalibrateError) as exc:
+            VoiceError, VisionError, CalibrateError, BankRecError,
+            MaintenanceError, MasterDataError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

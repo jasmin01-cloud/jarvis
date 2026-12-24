@@ -93,8 +93,8 @@ HEADER_FIELDS = ["invoice_no", "date", "customer", "billing_address",
                  "ref_type", "ref_no", "narration", "add_ledger",
                  "add_amount", "less_ledger", "less_amount"]
 LINE_FIELDS = ["item", "description", "unit", "quantity", "rate", "per",
-               "total_amt", "discount", "vat", "line_amount", "batch",
-               "bonus_qty"]
+               "total_amt", "discount", "vat", "vat_percent",
+               "line_amount", "batch", "bonus_qty"]
 DEFAULT_TOLERANCE = Decimal("1.00")
 
 # Extra header spellings beyond accounting.canonicalize_record.
@@ -137,6 +137,9 @@ _SALES_ALIASES: dict[str, set[str]] = {
     "total_amt": {"total amt", "gross amount", "gross total"},
     "discount": {"discount", "line discount", "disc", "discount amount"},
     "vat": {"vat", "tax", "vat amount", "tax amount", "vat tax"},
+    "vat_percent": {"vat percent", "vat percentage", "vat rate",
+                    "vat pct", "tax percent", "tax percentage",
+                    "tax rate", "tax pct"},
     "line_amount": {"line amount", "amount", "line total", "item amount",
                     "net total"},
     "batch": {"batch", "batch no", "lot", "lot no"},
@@ -174,12 +177,17 @@ def canonicalize_sales_record(record: dict[str, Any]) -> dict[str, str]:
     """Rename recognised sales headers to canonical fields."""
     # Item Description is a line field; accounting.canonicalize_record
     # would fold Description into narration, so claim it first.
-    record = {
-        ("item_description" if _norm_header(k) in {"description", "desc",
-                                                   "item description"}
-         else k): v
-        for k, v in record.items()
-    }
+    # "VAT %" / "Tax %" must claim vat_percent before header
+    # normalisation strips the % and it reads as a VAT amount.
+    def _claim(key: Any) -> Any:
+        norm = _norm_header(key)
+        if norm in {"description", "desc", "item description"}:
+            return "item_description"
+        if "%" in str(key) and norm.split(" ")[0] in ("vat", "tax"):
+            return "vat_percent"
+        return key
+
+    record = {_claim(k): v for k, v in record.items()}
     out: dict[str, str] = {}
     for key, value in canonicalize_record(record).items():
         field = _HEADER_TO_FIELD.get(_norm_header(key), key)
@@ -255,8 +263,21 @@ def validate_sales(
     known_ledgers: Iterable[str] | None = None,
     known_stock: Mapping[str, Any] | Iterable[tuple[str, Any]] | None = None,
     tolerance: Decimal | str | float = DEFAULT_TOLERANCE,
+    vat_percent_base: str = "gross",
 ) -> dict[str, Any]:
-    """Validate sales rows invoice-by-invoice. See module docstring."""
+    """Validate sales rows invoice-by-invoice. See module docstring.
+
+    VAT may be given as an amount (``VAT``), as a percent string in
+    the VAT column (``5%``), or in a separate ``VAT %`` column.
+    ``vat_percent_base`` chooses what a percent applies to:
+    ``"gross"`` (quantity x rate, the historical behaviour) or
+    ``"net"`` (gross minus discount).  When both an amount and a
+    percent are given they must agree within tolerance.
+    """
+    if vat_percent_base not in ("gross", "net", "net_after_discount"):
+        raise ValueError(
+            "vat_percent_base must be 'gross' or 'net', got "
+            f"{vat_percent_base!r}")
     tol = Decimal(str(tolerance))
     errors: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -531,6 +552,66 @@ def validate_sales(
                         f"সারি {row_no}: {field} ঋণাত্মক হতে পারবে না ({value})",
                         f"Row {row_no}: {field} must not be negative ({value})",
                         index=row_no - 1, field=field))
+            # VAT percent: separate "VAT %" column, or "5%" in the
+            # VAT column itself.  The plan types the computed AMOUNT
+            # (Troyee's VAT cell is an amount in the confirmed
+            # workflow), so validation resolves percent -> amount.
+            vat_percent = None
+            if str(line.get("vat", "")).strip().endswith("%"):
+                # Percent string: recompute on the chosen base below
+                # instead of the gross-base amount parsed above.
+                vat = None
+            raw_percent = str(line.get("vat_percent", "") or "").strip()
+            if not raw_percent and str(line.get("vat", "")).strip() \
+                    .endswith("%"):
+                raw_percent = str(line["vat"]).strip()
+            if raw_percent:
+                try:
+                    vat_percent = parse_amount(
+                        raw_percent.rstrip("%").strip())
+                except ValueError:
+                    errors.append(_issue(
+                        "bad_amount",
+                        f"সারি {row_no}: VAT % সংখ্যা নয় "
+                        f"({raw_percent!r})",
+                        f"Row {row_no}: VAT percent is not a number "
+                        f"({raw_percent!r})",
+                        index=row_no - 1, field="vat_percent"))
+                if vat_percent is not None and vat_percent < 0:
+                    errors.append(_issue(
+                        "negative_amount",
+                        f"সারি {row_no}: VAT % ঋণাত্মক হতে পারবে না "
+                        f"({vat_percent})",
+                        f"Row {row_no}: VAT percent must not be "
+                        f"negative ({vat_percent})",
+                        index=row_no - 1, field="vat_percent"))
+                    vat_percent = None
+                elif vat_percent is not None and vat_percent > 100:
+                    warnings.append(_issue(
+                        "vat_percent_high",
+                        f"সারি {row_no}: VAT {vat_percent}% — ১০০%-এর "
+                        "বেশি, ঠিক আছে তো?",
+                        f"Row {row_no}: VAT is {vat_percent}% (over "
+                        "100%); verify",
+                        index=row_no - 1, field="vat_percent"))
+            if vat_percent is not None and base is not None:
+                vat_base = base if vat_percent_base == "gross" \
+                    else base - (discount or Decimal("0"))
+                computed_vat = vat_base * vat_percent / Decimal("100")
+                if vat is None:
+                    vat = computed_vat
+                elif abs(vat - computed_vat) > tol:
+                    errors.append(_issue(
+                        "vat_percent_mismatch",
+                        f"সারি {row_no}: VAT অঙ্ক {_fmt(vat)}, কিন্তু "
+                        f"VAT {vat_percent}% হিসাবে হয় "
+                        f"{_fmt(computed_vat)} — দুটো মিলছে না",
+                        f"Row {row_no}: VAT amount is {_fmt(vat)} "
+                        f"but VAT {vat_percent}% computes to "
+                        f"{_fmt(computed_vat)}; they must agree",
+                        index=row_no - 1, field="vat_percent"))
+            line["vat_percent"] = _fmt(vat_percent)
+            line["vat_percent_base"] = vat_percent_base
             expected = None
             if base is not None:
                 expected = base - (discount or Decimal("0")) \
@@ -693,6 +774,7 @@ def validate_sales(
         "invoices": invoices,
         "grand_total": _fmt(grand_total),
         "tolerance": str(tol),
+        "vat_percent_base": vat_percent_base,
     }
 
 
@@ -1000,6 +1082,85 @@ def default_sales_desktop_config() -> dict[str, Any]:
     return config
 
 
+def _plan_sales_invoice(invoice: dict[str, Any],
+                        config: dict[str, Any]) -> dict[str, Any]:
+    """Copy an invoice with discount/VAT resolved to typed amounts.
+
+    Troyee's Disc./VAT cells take amounts (confirmed workflow), so a
+    source percent (``Discount 10%``, ``VAT 5%`` or a ``VAT %``
+    column) must be typed as the computed amount — never as the raw
+    percent string.  Validated invoices already carry
+    ``discount_amount``/``vat_amount``; unvalidated ones are computed
+    here from quantity x rate.  Config ``vat_entry_mode="percent"``
+    types the percent number instead (only if the user confirms
+    Troyee's VAT cell takes a percent); ``vat_percent_base`` mirrors
+    validate_sales.
+    """
+    adapted = dict(invoice)
+    lines = []
+    for raw_line in invoice.get("lines", []):
+        line = dict(raw_line)
+        try:
+            qty = parse_amount(line.get("quantity", ""))
+            rate = parse_amount(line.get("rate", ""))
+        except ValueError:
+            qty = rate = None
+        base = qty * rate if qty is not None and rate is not None \
+            else None
+
+        def resolved(field: str, amount_field: str) -> Decimal | None:
+            stated = str(line.get(amount_field, "") or "").strip()
+            if stated:
+                try:
+                    return parse_amount(stated)
+                except ValueError:
+                    return None
+            raw = str(line.get(field, "") or "").strip()
+            if raw.endswith("%") and base is not None:
+                try:
+                    pct = parse_amount(raw.rstrip("%").strip())
+                except ValueError:
+                    return None
+                return base * pct / Decimal("100") \
+                    if pct is not None else None
+            try:
+                return parse_amount(raw)
+            except ValueError:
+                return None
+
+        discount = resolved("discount", "discount_amount")
+        if discount is not None:
+            line["discount"] = _fmt(discount)
+        vat_percent = None
+        raw_percent = str(line.get("vat_percent", "") or "").strip()
+        if not raw_percent and str(line.get("vat", "")).strip() \
+                .endswith("%"):
+            raw_percent = str(line["vat"]).strip()
+        if raw_percent:
+            try:
+                vat_percent = parse_amount(
+                    raw_percent.rstrip("%").strip())
+            except ValueError:
+                vat_percent = None
+        vat = resolved("vat", "vat_amount")
+        if vat is None and vat_percent is not None and base is not None:
+            vat_base = base if config.get(
+                "vat_percent_base", "gross") == "gross" \
+                else base - (discount or Decimal("0"))
+            vat = vat_base * vat_percent / Decimal("100")
+        line["vat_percent"] = _fmt(vat_percent)
+        if config.get("vat_entry_mode") == "percent" \
+                and vat_percent is not None:
+            line["vat"] = _fmt(vat_percent)
+            line["_vat_typed_as"] = "percent"
+        elif vat is not None:
+            line["vat"] = _fmt(vat)
+            line["_vat_typed_as"] = "amount"
+        lines.append(line)
+    adapted["lines"] = lines
+    return adapted
+
+
 def build_sales_plan(
     invoices: list[dict[str, Any]],
     config: dict[str, Any] | None = None,
@@ -1009,9 +1170,48 @@ def build_sales_plan(
     Reuses the purchase plan engine; with the shipped config the
     plan carries calibration [PLACEHOLDER] steps and
     ready_for_live is False until calibrated on the user PC.
+    Non-zero VAT is typed as an amount (percent sources are resolved
+    first — see :func:`_plan_sales_invoice`); zero/blank VAT stays
+    verify-only, matching the confirmed workflow.
     """
     merged = {**default_sales_desktop_config(), **(config or {})}
-    return build_purchase_plan(invoices, merged, entry_type="sales")
+    merged.setdefault("vat_entry_mode", "amount")
+    merged.setdefault("vat_percent_base", "gross")
+    adapted = [_plan_sales_invoice(inv, merged) for inv in invoices]
+    plan = build_purchase_plan(adapted, merged, entry_type="sales")
+    plan["vat_entry_mode"] = merged["vat_entry_mode"]
+    # Annotate typed VAT steps so the dry-run plan shows exactly what
+    # will be typed and where it came from.
+    vat_lines: dict[int, list[dict[str, Any]]] = {}
+    for index, invoice in enumerate(adapted):
+        vat_lines[index] = [line for line in invoice["lines"]
+                            if str(line.get("vat", "")).strip()
+                            not in ("", "0", "0.00")]
+    counters: dict[int, int] = {}
+    for step in plan["steps"]:
+        if step["action"] == "type" and step.get("field") == "vat":
+            index = step["invoice_index"]
+            position = counters.get(index, 0)
+            counters[index] = position + 1
+            lines = vat_lines.get(index, [])
+            line = lines[position] if position < len(lines) else {}
+            percent = line.get("vat_percent", "")
+            if line.get("_vat_typed_as") == "percent":
+                step["note"] = (
+                    f"type VAT percent {step['value']} "
+                    "(vat_entry_mode=percent; UNVERIFIED that "
+                    "Troyee's VAT cell takes a percent — confirm "
+                    "at the first supervised test)")
+            elif percent:
+                step["note"] = (
+                    f"type VAT amount {step['value']} (source VAT "
+                    f"{percent}% resolved to an amount; Troyee VAT "
+                    "cell takes an amount)")
+            else:
+                step["note"] = (
+                    f"type VAT amount {step['value']} from source "
+                    "(non-zero VAT; zero/blank would be skipped)")
+    return plan
 
 
 def format_sales_plan(plan: dict[str, Any],

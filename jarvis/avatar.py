@@ -17,11 +17,10 @@ entirely it draws the rings itself — the avatar never breaks the GUI.
 from __future__ import annotations
 
 import math
-import os
 import random
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 

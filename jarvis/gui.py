@@ -39,6 +39,24 @@ from .calibrate import (
     profile_status,
 )
 from .config import Settings, normalize_language
+from .ui_components import (
+    FONT_SCALE_MAX,
+    FONT_SCALE_MIN,
+    MIN_WINDOW_SIZE,
+    SPACING,
+    CollapsiblePanel,
+    PanelGroup,
+    ScrollableFrame,
+    UiStateStore,
+    add_tree_scrollbars,
+    avatar_size_for_width,
+    clamp_font_scale,
+    enable_dpi_awareness,
+    layout_mode,
+    palette,
+    reduced_motion_env,
+    scaled_font_size,
+)
 
 __all__ = [
     "MODULES", "ModuleSpec", "GuiError", "LABELS", "label",
@@ -49,7 +67,8 @@ __all__ = [
     "build_module_plan", "format_module_plan", "run_entry",
     "StopCheckingGui", "ConfirmBridge", "LogBuffer",
     "dashboard_status", "list_reports", "report_summary", "open_report",
-    "chat_prompt_with_memory", "ask_chat", "run_gui",
+    "chat_prompt_with_memory", "ask_chat", "run_connection_test",
+    "format_connection_test", "help_sections", "run_gui",
 ]
 
 
@@ -91,6 +110,8 @@ LABELS: dict[str, dict[str, str]] = {
     "capture": {"bn": "ধরুন (৩ সেকেন্ড)", "en": "Capture (3s)"},
     "test_move": {"bn": "মাউস নিয়ে পরীক্ষা", "en": "Test move"},
     "log": {"bn": "লগ", "en": "Log"},
+    "expand_all": {"bn": "সব খুলুন", "en": "Expand all"},
+    "collapse_all": {"bn": "সব বন্ধ করুন", "en": "Collapse all"},
     "ready": {"bn": "প্রস্তুত", "en": "Ready"},
     "not_set": {"bn": "বসানো নেই", "en": "not set"},
     "set": {"bn": "বসানো আছে", "en": "set"},
@@ -886,6 +907,57 @@ def ask_chat(question: str,
     return str(reply)
 
 
+def run_connection_test(settings: Settings | None = None,
+                        router: Any = None) -> dict[str, Any]:
+    """Test Gemini/OpenRouter connections (Settings tab button).
+
+    Delegates to ``LLMRouter.test_connection``: each provider is
+    pinged in isolation, trying its fallback models (Gemini flash
+    fallbacks on 404, OpenRouter free models on 402). Returns the
+    router's result dict; messages are Bengali-first, keys never
+    appear. ``router`` is injectable for tests.
+    """
+    current = settings or Settings.from_env()
+    if router is None:
+        import dataclasses
+
+        from .llm import LLMRouter
+
+        probe = dataclasses.replace(
+            current, request_timeout=min(current.request_timeout, 30))
+        router = LLMRouter(probe)
+    return router.test_connection()
+
+
+def format_connection_test(result: dict[str, Any] | None) -> str:
+    """Bengali-first display lines for a connection-test result."""
+    if not result:
+        return "সংযোগ পরীক্ষা করা যায়নি / connection test failed"
+    providers = result.get("providers") or {
+        name: value for name, value in result.items()
+        if isinstance(value, dict)}
+    lines: list[str] = []
+    for name in ("gemini", "openrouter"):
+        outcome = providers.get(name)
+        if not isinstance(outcome, dict):
+            continue
+        mark = "✓" if outcome.get("ok") else "✗"
+        lines.append(f"{mark} {name}: {outcome.get('message', '')}")
+        for warning in outcome.get("warnings") or []:
+            lines.append(f"  ⚠ {warning}")
+    if result.get("working_provider"):
+        lines.append(
+            f"কাজ করা provider: {result['working_provider']} "
+            f"(মডেল: {result.get('working_model')}) / working "
+            "provider+model")
+    elif lines:
+        lines.append(
+            "কোনো provider-ই কাজ করেনি — উপরের বার্তা দেখে key/মডেল/"
+            "ক্রেডিট ঠিক করুন। / No provider worked; fix key, model "
+            "or credits as above.")
+    return "\n".join(lines)
+
+
 
 # --------------------------------------------------------------------------
 # Tkinter interface (lazy: only constructed by run_gui)
@@ -895,7 +967,8 @@ class JarvisGui:
 
     def __init__(self, root: Any, settings: Settings | None = None,
                  env_path: str | Path | None = None,
-                 store_path: str | Path | None = None):
+                 store_path: str | Path | None = None,
+                 ui_state_path: str | Path | None = None):
         import tkinter as tk
         from tkinter import scrolledtext, ttk
 
@@ -922,9 +995,29 @@ class JarvisGui:
         self.source_meta: dict[str, Any] = {}
         self.source_path = ""
         self.master_vars: dict[str, Any] = {}
+        # Responsive UI state: panel collapse, theme, font scale, window
+        # geometry and sash positions persist in ~/.jarvis/ui_state.json
+        # (next to the store DB when one is given, e.g. in tests).
+        if ui_state_path is None and store_path is not None:
+            ui_state_path = Path(store_path).parent / "ui_state.json"
+        self.ui_state = UiStateStore(ui_state_path)
+        self.theme_name = self.ui_state.theme
+        self.font_scale = self.ui_state.font_scale
+        self.reduced_motion = bool(
+            self.settings.avatar_reduced_motion or reduced_motion_env())
+        self.panels: dict[str, PanelGroup] = {}
+        self._scrollables: list[ScrollableFrame] = []
+        self._text_widgets: list[Any] = []
+        self._wrap_labels: list[tuple[Any, int]] = []
+        self._scaled_labels: list[tuple[Any, int, str]] = []
+        self._avatar_base_sizes: dict[str, int] = {}
+        self._layout_mode: str | None = None
+        self._configure_after: str | None = None
+        self.entry_log_text: Any = None
+        self.entry_log_panel: CollapsiblePanel | None = None
 
         root.title(f"JARVIS v{__version__} — Troyee ডেটা এন্ট্রি সহকারী")
-        root.geometry("1180x780")
+        root.geometry(self.ui_state.window_geometry or "1180x780")
         self.avatars: dict[str, Any] = {}
         self.floating_avatar: Any = None
         self.avatar_state = "waking"
@@ -934,21 +1027,36 @@ class JarvisGui:
             set_window_icon(root)
         except Exception:
             pass
-        root.minsize(960, 640)
+        root.minsize(*MIN_WINDOW_SIZE)
+        root.rowconfigure(1, weight=1)
+        root.columnconfigure(0, weight=1)
         self._apply_style()
         self._build_header()
         paned = ttk.PanedWindow(root, orient="vertical")
-        paned.pack(fill="both", expand=True, padx=8, pady=4)
+        self.paned = paned
+        paned.pack(fill="both", expand=True, padx=SPACING["md"],
+                   pady=SPACING["sm"])
         self.notebook = ttk.Notebook(paned)
         paned.add(self.notebook, weight=4)
-        log_frame = ttk.LabelFrame(paned, text=label("log", self.lang))
-        paned.add(log_frame, weight=1)
-        self.log_text = scrolledtext.ScrolledText(
-            log_frame, height=6, wrap="word", state="disabled")
-        self.log_text.pack(fill="both", expand=True, padx=4, pady=4)
+        log_panel = CollapsiblePanel(
+            paned, label("log", self.lang), key="main.log",
+            store=self.ui_state, theme=self.theme_name,
+            font_scale=self.font_scale,
+            animate=not self.reduced_motion,
+            reduced_motion=self.reduced_motion, body_expand=True)
+        self.panels.setdefault("main", PanelGroup("main")).add(log_panel)
+        self.log_panel = log_panel
+        paned.add(log_panel.frame, weight=1)
+        self.log_text = self._make_text(log_panel.body, height=6,
+                                        expand=True)
+        paned.bind("<ButtonRelease-1>",
+                   lambda _e: self._persist_sash())
         self.status_var = tk.StringVar(value=label("ready", self.lang))
-        ttk.Label(root, textvariable=self.status_var).pack(
-            fill="x", padx=8, pady=(0, 6))
+        status_label = ttk.Label(root, textvariable=self.status_var,
+                                 wraplength=1100, justify="left")
+        status_label.pack(fill="x", padx=SPACING["md"],
+                          pady=(0, SPACING["sm"]))
+        self._wrap_labels.append((status_label, 32))
 
         self._build_dashboard_tab()
         self._build_chat_tab()
@@ -966,40 +1074,366 @@ class JarvisGui:
         self.load_calibration_form()
         self._sync_floating_avatar()
         self.set_avatar_state("waking")
-        root.after(2600, lambda: self.set_avatar_state("idle")
-                   if self.avatar_state == "waking" else None)
+        self._wake_after = root.after(
+            2600, lambda: self.set_avatar_state("idle")
+            if self.avatar_state == "waking" else None)
         self.log.append("JARVIS GUI চালু হয়েছে / GUI started")
-        root.after(120, self._poll)
+        root.bind("<Configure>", self._on_root_configure)
+        root.after_idle(self._restore_layout)
+        self._poll_after = root.after(120, self._poll)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # -- plumbing ---------------------------------------------------------
+    # -- Responsive layout / theme -------------------------------------
     def _apply_style(self) -> None:
+        """Apply the persisted theme + font scale to every widget."""
         style = self.ttk.Style(self.root)
-        for theme in ("clam", "vista", "default"):
+        # clam honours explicit colours on every platform (vista does
+        # not), which the dark theme needs.
+        for theme in ("clam", "default"):
             if theme in style.theme_names():
                 style.theme_use(theme)
                 break
+        colors = palette(self.theme_name)
+        size = scaled_font_size(10, self.font_scale)
         # Segoe UI on Windows falls back to Nirmala UI for Bengali.
-        style.configure(".", font=("Segoe UI", 10))
-        self.root.option_add("*Font", ("Segoe UI", 10))
-        style.configure("Treeview", rowheight=24)
-        style.configure("Header.TLabel", font=("Segoe UI", 16, "bold"),
-                        foreground="#ffffff", background="#1f3a5f")
-        style.configure("HeaderSub.TLabel", font=("Segoe UI", 10),
-                        foreground="#d7e3f4", background="#1f3a5f")
-        style.configure("Warn.TLabel", foreground="#b00020")
+        font = ("Segoe UI", size)
+        bold = ("Segoe UI", size, "bold")
+        try:
+            self.root.configure(background=colors["bg"])
+        except Exception:
+            pass
+        self.root.option_add("*Font", font)
+        try:
+            from tkinter import font as tkfont
+
+            for name, base in (("TkDefaultFont", 10), ("TkTextFont", 10),
+                               ("TkHeadingFont", 10), ("TkMenuFont", 10)):
+                tkfont.nametofont(name).configure(
+                    family="Segoe UI",
+                    size=scaled_font_size(base, self.font_scale))
+        except Exception:
+            pass
+        style.configure(".", font=font, background=colors["bg"],
+                        foreground=colors["text"])
+        style.configure("TFrame", background=colors["bg"])
+        style.configure("TLabel", background=colors["bg"],
+                        foreground=colors["text"])
+        style.configure("TButton", background=colors["surface_alt"],
+                        foreground=colors["text"],
+                        padding=(SPACING["md"], SPACING["sm"]))
+        style.map("TButton",
+                  background=[("active", colors["selection_bg"]),
+                              ("disabled", colors["surface"])],
+                  foreground=[("disabled", colors["muted"])])
+        style.configure("TEntry", fieldbackground=colors["entry_bg"],
+                        foreground=colors["text"],
+                        insertcolor=colors["text"])
+        style.configure("TCombobox", fieldbackground=colors["entry_bg"],
+                        foreground=colors["text"])
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", colors["entry_bg"])],
+                  foreground=[("readonly", colors["text"])])
+        style.configure("TCheckbutton", background=colors["bg"],
+                        foreground=colors["text"])
+        style.configure("TRadiobutton", background=colors["bg"],
+                        foreground=colors["text"])
+        style.configure("TLabelframe", background=colors["bg"],
+                        bordercolor=colors["border"])
+        style.configure("TLabelframe.Label", background=colors["bg"],
+                        foreground=colors["text"], font=bold)
+        style.configure("TNotebook", background=colors["bg"],
+                        bordercolor=colors["border"])
+        style.configure("TNotebook.Tab", background=colors["surface_alt"],
+                        foreground=colors["text"],
+                        padding=(SPACING["lg"], SPACING["sm"]))
+        style.map("TNotebook.Tab",
+                  background=[("selected", colors["surface"])],
+                  foreground=[("selected", colors["text"])])
+        style.configure("Treeview", background=colors["surface"],
+                        fieldbackground=colors["surface"],
+                        foreground=colors["text"],
+                        rowheight=max(20, int(24 * self.font_scale)))
+        style.map("Treeview",
+                  background=[("selected", colors["selection_bg"])],
+                  foreground=[("selected", colors["text"])])
+        style.configure("Treeview.Heading",
+                        background=colors["surface_alt"],
+                        foreground=colors["text"], font=bold)
+        style.configure("TScrollbar", background=colors["surface_alt"],
+                        troughcolor=colors["bg"])
+        style.configure("TProgressbar", background=colors["accent"],
+                        troughcolor=colors["surface_alt"])
+        style.configure("TScale", background=colors["bg"])
+        style.configure("TSpinbox", fieldbackground=colors["entry_bg"],
+                        foreground=colors["text"])
+        style.configure("Header.TLabel",
+                        font=("Segoe UI",
+                              scaled_font_size(16, self.font_scale),
+                              "bold"),
+                        foreground=colors["header_text"],
+                        background=colors["header_bg"])
+        style.configure("HeaderSub.TLabel", font=font,
+                        foreground=colors["header_sub"],
+                        background=colors["header_bg"])
+        style.configure("Warn.TLabel", foreground=colors["warn"],
+                        background=colors["bg"])
+        # Already-built widgets that ttk styles cannot reach.
+        header = getattr(self, "header_frame", None)
+        if header is not None:
+            try:
+                header.configure(background=colors["header_bg"])
+                self.header_controls.configure(
+                    background=colors["header_bg"])
+                avatar = getattr(self, "avatars", {}).get("header")
+                if avatar is not None:
+                    avatar.canvas.configure(
+                        background=colors["header_bg"])
+            except Exception:
+                pass
+        for widget in list(getattr(self, "_text_widgets", [])):
+            self._theme_text(widget, colors)
+        for group in list(getattr(self, "panels", {}).values()):
+            for panel in group.panels:
+                panel.apply_theme(self.theme_name, self.font_scale)
+        for scrollable in list(getattr(self, "_scrollables", [])):
+            scrollable.apply_theme(self.theme_name)
+        for widget, base, weight in list(
+                getattr(self, "_scaled_labels", [])):
+            try:
+                widget.configure(font=(
+                    "Segoe UI", scaled_font_size(base, self.font_scale),
+                    weight) if weight else
+                    ("Segoe UI", scaled_font_size(base, self.font_scale)))
+            except Exception:
+                pass
+        button = getattr(self, "theme_btn", None)
+        if button is not None:
+            button.configure(text=self._theme_button_text())
+        theme_var = getattr(self, "appearance_theme_var", None)
+        if theme_var is not None:
+            theme_var.set("Dark / ডার্ক" if self.theme_name == "dark"
+                          else "Light / লাইট")
+        font_var = getattr(self, "appearance_font_var", None)
+        if font_var is not None:
+            font_var.set(int(round(self.font_scale * 100)))
+
+    def _theme_text(self, widget: Any,
+                    colors: dict[str, str] | None = None) -> None:
+        colors = colors or palette(self.theme_name)
+        try:
+            widget.configure(
+                background=colors["surface"], foreground=colors["text"],
+                insertbackground=colors["text"],
+                selectbackground=colors["selection_bg"],
+                selectforeground=colors["text"],
+                font=("Segoe UI", scaled_font_size(10, self.font_scale)))
+        except Exception:
+            pass
+
+    def _theme_button_text(self) -> str:
+        return ("☀ লাইট / Light" if self.theme_name == "dark"
+                else "🌙 ডার্ক / Dark")
+
+    def set_theme(self, name: str) -> None:
+        self.theme_name = self.ui_state.set_theme(name)
+        self._apply_style()
+        self.log.append(f"থিম / theme: {self.theme_name}")
+
+    def toggle_theme(self) -> None:
+        self.set_theme("light" if self.theme_name == "dark" else "dark")
+
+    def set_font_scale(self, scale: Any) -> None:
+        self.font_scale = self.ui_state.set_font_scale(scale)
+        self._apply_style()
+
+    def adjust_font(self, steps: int) -> None:
+        self.set_font_scale(clamp_font_scale(
+            self.font_scale + steps * 0.10))
 
     def _build_header(self) -> None:
         tk, ttk = self.tk, self.ttk
-        header = tk.Frame(self.root, background="#1f3a5f")
+        colors = palette(self.theme_name)
+        header = tk.Frame(self.root, background=colors["header_bg"])
         header.pack(fill="x")
-        self._add_avatar(header, "header", 54, background="#1f3a5f",
-                         side="left", padx=(10, 2), pady=4)
+        self.header_frame = header
+        self._add_avatar(header, "header", 54,
+                         background=colors["header_bg"],
+                         side="left", padx=(SPACING["lg"], SPACING["xs"]),
+                         pady=SPACING["sm"])
         ttk.Label(header, text="JARVIS", style="Header.TLabel").pack(
-            side="left", padx=8, pady=8)
+            side="left", padx=SPACING["md"], pady=SPACING["md"])
+        controls = tk.Frame(header, background=colors["header_bg"])
+        self.header_controls = controls
+        controls.pack(side="right", padx=SPACING["md"],
+                      pady=SPACING["sm"])
+        # Header controls sit on the navy header in both themes.
+        self.theme_btn = ttk.Button(controls,
+                                    text=self._theme_button_text(),
+                                    command=self.toggle_theme)
+        self.theme_btn.pack(side="left", padx=SPACING["xs"])
+        ttk.Button(controls, text="A−", width=3,
+                   command=lambda: self.adjust_font(-1)).pack(
+                       side="left", padx=SPACING["xs"])
+        ttk.Button(controls, text="A+", width=3,
+                   command=lambda: self.adjust_font(1)).pack(
+                       side="left", padx=SPACING["xs"])
         self.header_status = ttk.Label(header, text="",
                                        style="HeaderSub.TLabel")
-        self.header_status.pack(side="left", padx=6)
+        self.header_status.pack(side="left", padx=SPACING["sm"])
+
+    # -- shared responsive builders --------------------------------------
+    def _panel(self, parent: Any, tab_key: str, panel_key: str,
+               title: str, *, expanded: bool = True,
+               expand: bool = False) -> CollapsiblePanel:
+        panel = CollapsiblePanel(
+            parent, title, key=f"{tab_key}.{panel_key}",
+            expanded=expanded, store=self.ui_state,
+            theme=self.theme_name, font_scale=self.font_scale,
+            animate=not self.reduced_motion,
+            reduced_motion=self.reduced_motion, body_expand=expand)
+        panel.pack(fill="both", expand=expand, padx=SPACING["sm"],
+                   pady=SPACING["sm"])
+        self.panels.setdefault(tab_key, PanelGroup(tab_key)).add(panel)
+        return panel
+
+    def _panel_toolbar(self, parent: Any, tab_key: str) -> Any:
+        group = self.panels.setdefault(tab_key, PanelGroup(tab_key))
+        bar = group.toolbar(
+            parent,
+            expand_text=f"{label('expand_all', self.lang)} / Expand all",
+            collapse_text=f"{label('collapse_all', self.lang)} / "
+                          "Collapse all")
+        bar.pack(fill="x", padx=SPACING["sm"],
+                 pady=(SPACING["sm"], 0))
+        return bar
+
+    def _make_text(self, parent: Any, *, height: int = 10,
+                   expand: bool = False,
+                   state: str = "disabled") -> Any:
+        widget = self.scrolledtext.ScrolledText(
+            parent, height=height, wrap="word", state=state)
+        widget.pack(fill="both", expand=expand, padx=SPACING["sm"],
+                    pady=SPACING["sm"])
+        self._text_widgets.append(widget)
+        self._theme_text(widget)
+        return widget
+
+    def _make_tree(self, parent: Any,
+                   columns: list[tuple[str, str, int, bool]], *,
+                   height: int | None = None,
+                   expand: bool = False) -> Any:
+        holder = self.ttk.Frame(parent)
+        holder.pack(fill="both", expand=expand, padx=SPACING["sm"],
+                    pady=SPACING["sm"])
+        tree = self.ttk.Treeview(
+            holder, columns=[c[0] for c in columns], show="headings",
+            height=height) if height else self.ttk.Treeview(
+                holder, columns=[c[0] for c in columns], show="headings")
+        add_tree_scrollbars(holder, tree, columns=columns)
+        return tree
+
+    def _wrap_label(self, parent: Any, text: str, *,
+                    margin: int = 64, **kwargs: Any) -> Any:
+        widget = self.ttk.Label(parent, text=text, wraplength=1100,
+                                justify="left", **kwargs)
+        self._wrap_labels.append((widget, margin))
+        return widget
+
+    def _scaled_label(self, parent: Any, text: str, base: int, *,
+                      weight: str = "", **kwargs: Any) -> Any:
+        widget = self.tk.Label(
+            parent, text=text,
+            font=("Segoe UI", scaled_font_size(base, self.font_scale),
+                  weight) if weight else
+            ("Segoe UI", scaled_font_size(base, self.font_scale)),
+            **kwargs)
+        self._scaled_labels.append((widget, base, weight))
+        return widget
+
+    # -- window geometry / sash / narrow-wide adaptation ------------------
+    def _restore_layout(self) -> None:
+        sash = self.ui_state.sash_position("main")
+        try:
+            if sash:
+                self.paned.sashpos(0, sash)
+            elif self.paned.winfo_height() > 200:
+                # First run: tabs get ~72%, log panel the rest.
+                self.paned.sashpos(
+                    0, int(self.paned.winfo_height() * 0.72))
+        except Exception:
+            pass
+        try:
+            self._apply_layout_mode(self.root.winfo_width())
+        except Exception:
+            pass
+
+    def _persist_sash(self) -> None:
+        try:
+            self.ui_state.set_sash_position("main",
+                                            self.paned.sashpos(0))
+        except Exception:
+            pass
+
+    def _on_root_configure(self, event: Any) -> None:
+        if event.widget is not self.root:
+            return
+        width = int(getattr(event, "width", 0) or 0)
+        if width > 1:
+            for widget, margin in list(self._wrap_labels):
+                try:
+                    widget.configure(
+                        wraplength=max(240, width - margin))
+                except Exception:
+                    pass
+            if layout_mode(width) != self._layout_mode:
+                self._apply_layout_mode(width)
+        if self._configure_after:
+            try:
+                self.root.after_cancel(self._configure_after)
+            except Exception:
+                pass
+        # Debounced persistence (UI thread only, via after()).
+        self._configure_after = self.root.after(
+            300, self._persist_window_state)
+
+    def _persist_window_state(self) -> None:
+        self._configure_after = None
+        try:
+            if self.root.state() == "normal":
+                self.ui_state.set_window_geometry(self.root.geometry())
+        except Exception:
+            pass
+        self._persist_sash()
+
+    def _apply_layout_mode(self, width: int) -> None:
+        """Narrow (<900px): stack/shrink. Wide: roomier avatar."""
+        mode = layout_mode(width)
+        self._layout_mode = mode
+        narrow = mode == "narrow"
+        status = getattr(self, "header_status", None)
+        if status is not None:
+            try:
+                if narrow:
+                    status.pack_forget()
+                elif not status.winfo_ismapped():
+                    status.pack(side="left", padx=SPACING["sm"])
+            except Exception:
+                pass
+        for name, widget in list(getattr(self, "avatars", {}).items()):
+            base = self._avatar_base_sizes.get(name)
+            if not base:
+                continue
+            target = avatar_size_for_width(base, width)
+            try:
+                if int(getattr(widget, "size", target)) != target:
+                    widget.size = target
+                    widget.canvas.configure(width=target, height=target)
+                    draw = getattr(widget, "_draw", None)
+                    if callable(draw):
+                        draw()
+            except Exception:
+                pass
 
     # -- Avatar -------------------------------------------------------------
     def _add_avatar(self, parent: Any, name: str, size: int,
@@ -1012,6 +1446,7 @@ class JarvisGui:
                 settings=self.settings.avatar_settings,
                 background=background)
             widget.pack(**pack_kw)
+            self._avatar_base_sizes[name] = int(size)
             widget.set_state(self.avatar_state)
             self.avatars[name] = widget
             return widget
@@ -1091,9 +1526,17 @@ class JarvisGui:
                 break
 
     def _tab(self, key: str) -> Any:
-        frame = self.ttk.Frame(self.notebook, padding=8)
+        """Notebook tab whose content scrolls when it outgrows the
+        window (collapsed/expanded panels, narrow widths, big fonts)."""
+        frame = self.ttk.Frame(self.notebook)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
         self.notebook.add(frame, text=label(key, self.lang))
-        return frame
+        scrollable = ScrollableFrame(frame, theme=self.theme_name)
+        scrollable.grid(row=0, column=0, sticky="nsew")
+        scrollable.inner.configure(padding=SPACING["sm"])
+        self._scrollables.append(scrollable)
+        return scrollable.inner
 
     @property
     def store(self) -> Any:
@@ -1105,7 +1548,21 @@ class JarvisGui:
         return self._store
 
     def _on_close(self) -> None:
+        self._persist_window_state()
         self.stop_event.set()
+        for after_id in (getattr(self, "_poll_after", None),
+                         getattr(self, "_wake_after", None),
+                         getattr(self, "_configure_after", None)):
+            if after_id:
+                try:
+                    self.root.after_cancel(after_id)
+                except Exception:
+                    pass
+        for widget in list(getattr(self, "avatars", {}).values()):
+            try:
+                widget.destroy()
+            except Exception:
+                pass
         if getattr(self, "floating_avatar", None) is not None:
             try:
                 self.floating_avatar.destroy()
@@ -1145,12 +1602,16 @@ class JarvisGui:
         lines = self.log.lines()
         if len(lines) != self._log_shown:
             self._log_shown = len(lines)
-            self.log_text.configure(state="normal")
-            self.log_text.delete("1.0", "end")
-            self.log_text.insert("end", "\n".join(lines))
-            self.log_text.see("end")
-            self.log_text.configure(state="disabled")
-        self.root.after(120, self._poll)
+            text = "\n".join(lines)
+            for widget in (self.log_text, self.entry_log_text):
+                if widget is None:
+                    continue
+                widget.configure(state="normal")
+                widget.delete("1.0", "end")
+                widget.insert("end", text)
+                widget.see("end")
+                widget.configure(state="disabled")
+        self._poll_after = self.root.after(120, self._poll)
 
     def _run_thread(self, work: Callable[[], Any],
                     on_done: Callable[[Any, Exception | None], None]) \
@@ -1175,51 +1636,56 @@ class JarvisGui:
     def _build_dashboard_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("dashboard")
-        hero = tk.Frame(tab, background="#0b1626")
-        hero.pack(fill="x", padx=4, pady=4)
+        bar = self._panel_toolbar(tab, "dashboard")
+        ttk.Button(bar, text=label("refresh", self.lang),
+                   command=self.refresh_dashboard).pack(
+                       side="right", padx=SPACING["xs"])
+        colors = palette(self.theme_name)
+        hero = tk.Frame(tab, background=colors["hero_bg"])
+        hero.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
         self._add_avatar(hero, "dashboard",
                          self.settings.avatar_size,
-                         background="#0b1626", side="left",
-                         padx=16, pady=8)
-        hero_text = tk.Frame(hero, background="#0b1626")
-        hero_text.pack(side="left", padx=8, pady=8, anchor="w")
-        tk.Label(hero_text, text="JARVIS",
-                 font=("Segoe UI", 26, "bold"), foreground="#e8f6ff",
-                 background="#0b1626").pack(anchor="w")
-        self.avatar_state_label = tk.Label(
-            hero_text, text="JARVIS — প্রস্তুত / Ready",
-            font=("Segoe UI", 12), foreground="#9fd8e8",
-            background="#0b1626")
-        self.avatar_state_label.pack(anchor="w", pady=2)
-        tk.Label(hero_text,
-                 text="Troyee ডেটা এন্ট্রি সহকারী — Purchase, Sales, "
-                      "Payment, Receipt, Journal, Contra",
-                 font=("Segoe UI", 10), foreground="#5fb8c9",
-                 background="#0b1626", wraplength=640,
-                 justify="left").pack(anchor="w")
-        self.dashboard_text = self.scrolledtext.ScrolledText(
-            tab, height=12, wrap="word", state="disabled")
-        self.dashboard_text.pack(fill="x", padx=4, pady=4)
-        ttk.Label(tab, text="মডিউল ক্যালিব্রেশন / Module calibration").pack(
-            anchor="w", padx=4)
-        self.dashboard_modules = ttk.Treeview(
-            tab, columns=("module", "status", "missing"), show="headings",
-            height=7)
-        for column, title, width in (
-                ("module", "মডিউল / Module", 210),
-                ("status", "অবস্থা / Status", 170),
-                ("missing", "বাকি / Missing", 640)):
-            self.dashboard_modules.heading(column, text=title)
-            self.dashboard_modules.column(
-                column, width=width, stretch=(column == "missing"))
-        self.dashboard_modules.pack(fill="x", padx=4, pady=4)
-        ttk.Label(tab, text="সাম্প্রতিক কাজ / Recent activity").pack(
-            anchor="w", padx=4)
-        self.dashboard_audit = self.scrolledtext.ScrolledText(
-            tab, height=8, wrap="word", state="disabled")
-        self.dashboard_audit.pack(fill="both", expand=True, padx=4, pady=4)
-        ttk.Button(tab, text=label("refresh", self.lang),
-                   command=self.refresh_dashboard).pack(pady=4)
+                         background=colors["hero_bg"], side="left",
+                         padx=SPACING["xl"], pady=SPACING["md"])
+        hero_text = tk.Frame(hero, background=colors["hero_bg"])
+        hero_text.pack(side="left", fill="x", expand=True,
+                       padx=SPACING["md"], pady=SPACING["md"], anchor="w")
+        self._scaled_label(
+            hero_text, "JARVIS", 26, weight="bold",
+            foreground=colors["hero_text"],
+            background=colors["hero_bg"]).pack(anchor="w")
+        self.avatar_state_label = self._scaled_label(
+            hero_text, "JARVIS — প্রস্তুত / Ready", 12,
+            foreground=colors["hero_sub"],
+            background=colors["hero_bg"])
+        self.avatar_state_label.pack(anchor="w", pady=SPACING["xs"])
+        subtitle = self._scaled_label(
+            hero_text,
+            "Troyee ডেটা এন্ট্রি সহকারী — Purchase, Sales, "
+            "Payment, Receipt, Journal, Contra", 10,
+            foreground=colors["hero_sub"],
+            background=colors["hero_bg"], wraplength=640,
+            justify="left")
+        subtitle.pack(anchor="w", fill="x")
+        self._wrap_labels.append((subtitle, 320))
+        status_panel = self._panel(
+            tab, "dashboard", "status",
+            "অবস্থা / Status (version, keys, folders)")
+        self.dashboard_text = self._make_text(status_panel.body,
+                                              height=9)
+        modules_panel = self._panel(
+            tab, "dashboard", "modules",
+            "মডিউল ক্যালিব্রেশন / Module calibration")
+        self.dashboard_modules = self._make_tree(
+            modules_panel.body,
+            [("module", "মডিউল / Module", 210, False),
+             ("status", "অবস্থা / Status", 170, False),
+             ("missing", "বাকি / Missing", 640, True)], height=7)
+        audit_panel = self._panel(
+            tab, "dashboard", "recent",
+            "সাম্প্রতিক কাজ / Recent activity", expand=True)
+        self.dashboard_audit = self._make_text(audit_panel.body,
+                                               height=8, expand=True)
 
     def refresh_dashboard(self) -> None:
         try:
@@ -1278,31 +1744,65 @@ class JarvisGui:
     def _build_chat_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("chat")
-        chat_head = tk.Frame(tab, background="#0b1626")
-        chat_head.pack(fill="x", padx=4, pady=4)
-        self._add_avatar(chat_head, "chat", 64, background="#0b1626",
-                         side="left", padx=8, pady=4)
-        tk.Label(chat_head,
-                 text="JARVIS-এর সঙ্গে কথা বলুন / Talk to JARVIS",
-                 font=("Segoe UI", 13, "bold"), foreground="#e8f6ff",
-                 background="#0b1626").pack(side="left", padx=8)
-        self.chat_out = self.scrolledtext.ScrolledText(
-            tab, wrap="word", height=22, state="disabled")
-        self.chat_out.pack(fill="both", expand=True, padx=4, pady=4)
+        self._panel_toolbar(tab, "chat")
+        colors = palette(self.theme_name)
+        chat_head = tk.Frame(tab, background=colors["hero_bg"])
+        chat_head.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        self._add_avatar(chat_head, "chat", 64,
+                         background=colors["hero_bg"],
+                         side="left", padx=SPACING["md"],
+                         pady=SPACING["sm"])
+        self._scaled_label(
+            chat_head, "JARVIS-এর সঙ্গে কথা বলুন / Talk to JARVIS", 13,
+            weight="bold", foreground=colors["hero_text"],
+            background=colors["hero_bg"], wraplength=640,
+            justify="left").pack(side="left", fill="x", expand=True,
+                                 padx=SPACING["md"])
+        history_panel = self._panel(
+            tab, "chat", "history", "কথোপকথন / Conversation history",
+            expand=True)
+        self.chat_out = self._make_text(history_panel.body, height=18,
+                                        expand=True)
         self._chat_append("JARVIS প্রস্তুত। বাংলায় বা English-এ জিজ্ঞেস "
                           "করুন। / Ask in Bengali or English.\n")
-        row = ttk.Frame(tab)
-        row.pack(fill="x", padx=4, pady=4)
-        self.chat_entry = ttk.Entry(row)
-        self.chat_entry.pack(side="left", fill="x", expand=True)
-        self.chat_entry.bind("<Return>", lambda _e: self._send_chat())
+        memory_panel = self._panel(
+            tab, "chat", "memory", "মেমোরি প্রসঙ্গ / Memory context")
         self.chat_memory_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(row, text="মেমোরি ব্যবহার / Use memory",
-                        variable=self.chat_memory_var).pack(side="left",
-                                                             padx=6)
+        ttk.Checkbutton(
+            memory_panel.body,
+            text="মেমোরি ব্যবহার / Use memory (Memory ট্যাবের তথ্য "
+                 "উত্তরে কাজে লাগবে)",
+            variable=self.chat_memory_var).pack(
+                anchor="w", padx=SPACING["md"], pady=SPACING["xs"])
+        self._wrap_label(
+            memory_panel.body,
+            "চালু থাকলে সংরক্ষিত মেমোরি থেকে প্রাসঙ্গিক তথ্য উত্তরে "
+            "যোগ হয়। বন্ধ করলে শুধু এই প্রশ্নের উত্তর আসবে। / When "
+            "on, relevant saved memories are added to the prompt."
+            ).pack(anchor="w", fill="x", padx=SPACING["md"],
+                   pady=SPACING["xs"])
+        ttk.Button(memory_panel.body,
+                   text="কথোপকথন মুছুন / Clear conversation",
+                   command=self._clear_chat).pack(
+                       anchor="w", padx=SPACING["md"],
+                       pady=SPACING["sm"])
+        row = ttk.Frame(tab)
+        row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row.columnconfigure(0, weight=1)
+        self.chat_entry = ttk.Entry(row)
+        self.chat_entry.grid(row=0, column=0, sticky="ew")
+        self.chat_entry.bind("<Return>", lambda _e: self._send_chat())
         self.chat_send_btn = ttk.Button(
             row, text=label("send", self.lang), command=self._send_chat)
-        self.chat_send_btn.pack(side="left")
+        self.chat_send_btn.grid(row=0, column=1,
+                                padx=(SPACING["sm"], 0))
+
+    def _clear_chat(self) -> None:
+        self.chat_out.configure(state="normal")
+        self.chat_out.delete("1.0", "end")
+        self.chat_out.configure(state="disabled")
+        self._chat_append("JARVIS প্রস্তুত। বাংলায় বা English-এ জিজ্ঞেস "
+                          "করুন। / Ask in Bengali or English.\n")
 
     def _chat_append(self, text: str) -> None:
         self.chat_out.configure(state="normal")
@@ -1350,92 +1850,133 @@ class JarvisGui:
     def _build_data_entry_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("data_entry")
-        controls = ttk.Frame(tab)
-        controls.pack(fill="x", padx=4, pady=2)
+        self._panel_toolbar(tab, "data_entry")
+
+        # -- file selection ---------------------------------------------
+        file_panel = self._panel(
+            tab, "data_entry", "file",
+            "ফাইল ও মডিউল / Source file & module")
+        controls = ttk.Frame(file_panel.body)
+        controls.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        controls.columnconfigure(1, weight=1)
+        controls.columnconfigure(3, weight=2)
         labels, _mapping = self._module_choices()
-        ttk.Label(controls, text=label("module", self.lang)).pack(
-            side="left")
+        ttk.Label(controls, text=label("module", self.lang)).grid(
+            row=0, column=0, sticky="w", pady=SPACING["xs"])
         self.entry_module_var = tk.StringVar(value=labels[0])
-        module_box = ttk.Combobox(controls, textvariable=self.entry_module_var,
-                                  values=labels, state="readonly", width=24)
-        module_box.pack(side="left", padx=6)
+        module_box = ttk.Combobox(controls,
+                                  textvariable=self.entry_module_var,
+                                  values=labels, state="readonly",
+                                  width=24)
+        module_box.grid(row=0, column=1, sticky="ew",
+                        padx=SPACING["sm"], pady=SPACING["xs"])
         module_box.bind("<<ComboboxSelected>>",
                         lambda _e: self._entry_module_changed())
-        ttk.Label(controls, text=label("source_file", self.lang)).pack(
-            side="left", padx=(10, 0))
+        ttk.Label(controls, text=label("source_file", self.lang)).grid(
+            row=1, column=0, sticky="w", pady=SPACING["xs"])
         self.source_var = tk.StringVar()
-        ttk.Entry(controls, textvariable=self.source_var).pack(
-            side="left", fill="x", expand=True, padx=6)
+        ttk.Entry(controls, textvariable=self.source_var).grid(
+            row=1, column=1, columnspan=2, sticky="ew",
+            padx=SPACING["sm"], pady=SPACING["xs"])
         ttk.Button(controls, text=label("browse", self.lang),
-                   command=self._browse_source).pack(side="left")
+                   command=self._browse_source).grid(
+                       row=1, column=3, sticky="ew",
+                       padx=SPACING["xs"], pady=SPACING["xs"])
         ttk.Button(controls, text=label("load", self.lang),
-                   command=self._load_source).pack(side="left", padx=4)
+                   command=self._load_source).grid(
+                       row=1, column=4, sticky="ew",
+                       padx=SPACING["xs"], pady=SPACING["xs"])
+        self.register_warning = self._wrap_label(
+            file_panel.body, "", style="Warn.TLabel")
+        self.register_warning.pack(fill="x", padx=SPACING["sm"])
 
-        self.register_warning = ttk.Label(tab, text="", style="Warn.TLabel",
-                                          wraplength=1100)
-        self.register_warning.pack(fill="x", padx=4)
-
-        master_frame = ttk.LabelFrame(
-            tab, text="Master তালিকা (ঐচ্ছিক, অজানা নাম ধরতে) / "
-                      "Master lists (optional)")
-        master_frame.pack(fill="x", padx=4, pady=4)
-        self.master_frame = master_frame
+        # -- master lists (advanced, collapsed by default) ---------------
+        master_panel = self._panel(
+            tab, "data_entry", "master",
+            "Master তালিকা (ঐচ্ছিক, অজানা নাম ধরতে) / "
+            "Master lists (optional, advanced)", expanded=False)
+        self.master_frame = master_panel.body
         self._rebuild_master_pickers()
 
-        buttons = ttk.Frame(tab)
-        buttons.pack(fill="x", padx=4, pady=2)
+        # -- run controls ---------------------------------------------------
+        run_panel = self._panel(
+            tab, "data_entry", "run",
+            "যাচাই ও এন্ট্রি চালান / Validate & run entry")
+        buttons = ttk.Frame(run_panel.body)
+        buttons.pack(fill="x", padx=SPACING["sm"], pady=SPACING["xs"])
         ttk.Button(buttons, text=label("validate", self.lang),
-                   command=self._validate).pack(side="left", padx=2)
+                   command=self._validate).pack(
+                       side="left", padx=SPACING["xs"],
+                       pady=SPACING["xs"])
         ttk.Button(buttons, text=label("plan", self.lang),
-                   command=self._show_plan).pack(side="left", padx=2)
+                   command=self._show_plan).pack(
+                       side="left", padx=SPACING["xs"],
+                       pady=SPACING["xs"])
         ttk.Button(buttons, text=label("dry_run", self.lang),
-                   command=self._dry_run).pack(side="left", padx=2)
+                   command=self._dry_run).pack(
+                       side="left", padx=SPACING["xs"],
+                       pady=SPACING["xs"])
         self.live_btn = ttk.Button(buttons,
                                    text=label("live_entry", self.lang),
                                    command=self._live_entry)
-        self.live_btn.pack(side="left", padx=8)
+        self.live_btn.pack(side="left", padx=SPACING["md"],
+                           pady=SPACING["xs"])
         self.stop_btn = ttk.Button(buttons, text=label("stop", self.lang),
                                    command=self._stop_entry,
                                    state="disabled")
-        self.stop_btn.pack(side="left", padx=2)
-        self.entry_summary = ttk.Label(buttons, text="")
-        self.entry_summary.pack(side="left", padx=10)
-        entry_head = tk.Frame(tab, background="#0b1626")
-        entry_head.pack(fill="x", padx=4, pady=2)
+        self.stop_btn.pack(side="left", padx=SPACING["xs"],
+                           pady=SPACING["xs"])
+        self.entry_summary = self._wrap_label(run_panel.body, "")
+        self.entry_summary.pack(fill="x", padx=SPACING["sm"],
+                                pady=SPACING["xs"])
+        colors = palette(self.theme_name)
+        entry_head = tk.Frame(run_panel.body,
+                              background=colors["hero_bg"])
+        entry_head.pack(fill="x", padx=SPACING["sm"],
+                        pady=SPACING["xs"])
         self._add_avatar(entry_head, "entry", 72,
-                         background="#0b1626", side="left",
-                         padx=8, pady=4)
-        tk.Label(entry_head,
-                 text="ডেটা এন্ট্রি চলাকালে JARVIS এখানে অবস্থা দেখাবে / "
-                      "JARVIS shows entry progress here",
-                 font=("Segoe UI", 10), foreground="#9fd8e8",
-                 background="#0b1626").pack(side="left", padx=8)
-        self.progress = ttk.Progressbar(tab, mode="determinate")
-        self.progress.pack(fill="x", padx=4, pady=2)
+                         background=colors["hero_bg"], side="left",
+                         padx=SPACING["md"], pady=SPACING["sm"])
+        head_label = self._scaled_label(
+            entry_head,
+            "ডেটা এন্ট্রি চলাকালে JARVIS এখানে অবস্থা দেখাবে / "
+            "JARVIS shows entry progress here", 10,
+            foreground=colors["hero_sub"],
+            background=colors["hero_bg"], wraplength=640,
+            justify="left")
+        head_label.pack(side="left", fill="x", expand=True,
+                        padx=SPACING["md"])
+        self._wrap_labels.append((head_label, 220))
+        self.progress = ttk.Progressbar(run_panel.body,
+                                        mode="determinate")
+        self.progress.pack(fill="x", padx=SPACING["sm"],
+                           pady=SPACING["sm"])
 
-        sub = ttk.Notebook(tab)
-        sub.pack(fill="both", expand=True, padx=4, pady=4)
-        preview_frame = ttk.Frame(sub)
-        sub.add(preview_frame, text="প্রিভিউ / Preview (double-click = edit)")
-        self.preview = ttk.Treeview(preview_frame, show="headings")
-        yscroll = ttk.Scrollbar(preview_frame, orient="vertical",
-                                command=self.preview.yview)
-        xscroll = ttk.Scrollbar(preview_frame, orient="horizontal",
-                                command=self.preview.xview)
-        self.preview.configure(yscrollcommand=yscroll.set,
-                               xscrollcommand=xscroll.set)
-        self.preview.grid(row=0, column=0, sticky="nsew")
-        yscroll.grid(row=0, column=1, sticky="ns")
-        xscroll.grid(row=1, column=0, sticky="ew")
-        preview_frame.rowconfigure(0, weight=1)
-        preview_frame.columnconfigure(0, weight=1)
+        # -- preview / validation / plan / live log -------------------------
+        self.preview_panel = self._panel(
+            tab, "data_entry", "preview",
+            "প্রিভিউ / Preview (double-click = edit)", expand=True)
+        preview_holder = ttk.Frame(self.preview_panel.body)
+        preview_holder.pack(fill="both", expand=True,
+                            padx=SPACING["sm"], pady=SPACING["sm"])
+        self.preview = ttk.Treeview(preview_holder, show="headings")
+        add_tree_scrollbars(preview_holder, self.preview)
         self.preview.bind("<Double-1>", self._edit_cell)
-        self.validation_text = self.scrolledtext.ScrolledText(
-            sub, wrap="word", state="disabled")
-        sub.add(self.validation_text, text="যাচাই / Validation")
-        self.plan_text = self.scrolledtext.ScrolledText(
-            sub, wrap="word", state="disabled")
-        sub.add(self.plan_text, text="পরিকল্পনা / Plan")
+        self.validation_panel = self._panel(
+            tab, "data_entry", "validation", "যাচাই / Validation",
+            expanded=False)
+        self.validation_text = self._make_text(
+            self.validation_panel.body, height=9)
+        self.plan_panel = self._panel(
+            tab, "data_entry", "plan", "পরিকল্পনা / Entry plan",
+            expanded=False)
+        self.plan_text = self._make_text(self.plan_panel.body, height=9)
+        self.entry_log_panel = self._panel(
+            tab, "data_entry", "live_log",
+            "লাইভ লগ / Live log", expanded=False)
+        self.entry_log_text = self._make_text(
+            self.entry_log_panel.body, height=8)
+        self._log_shown = -1  # force first _poll to fill both logs
 
     def _entry_module(self) -> str:
         return self._selected_module(self.entry_module_var)
@@ -1455,15 +1996,17 @@ class JarvisGui:
         module = self._entry_module()
         for slot, kind, _is_map, label_bn, label_en in MASTER_SLOTS[module]:
             row = ttk.Frame(self.master_frame)
-            row.pack(fill="x", padx=4, pady=1)
-            ttk.Label(row, width=34,
-                      text=label_bn if self.lang == "bn" else label_en).pack(
-                side="left")
+            row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["xs"])
+            row.columnconfigure(1, weight=1)
+            ttk.Label(row,
+                      text=label_bn if self.lang == "bn" else label_en,
+                      wraplength=260, justify="left").grid(
+                          row=0, column=0, sticky="w")
             var = tk.StringVar(
                 value=default_master_path(self.settings, kind))
             self.master_vars[slot] = var
-            ttk.Entry(row, textvariable=var).pack(
-                side="left", fill="x", expand=True, padx=4)
+            ttk.Entry(row, textvariable=var).grid(
+                row=0, column=1, sticky="ew", padx=SPACING["sm"])
 
             def browse(v: Any = var) -> None:
                 from tkinter import filedialog
@@ -1476,7 +2019,7 @@ class JarvisGui:
                     v.set(chosen)
 
             ttk.Button(row, text=label("browse", self.lang),
-                       command=browse).pack(side="left")
+                       command=browse).grid(row=0, column=2)
 
     def _browse_source(self) -> None:
         from tkinter import filedialog
@@ -1519,6 +2062,7 @@ class JarvisGui:
                 self.entry_module_var.set(module_label(kind, self.lang))
                 self._entry_module_changed()
         self._refresh_preview()
+        self.preview_panel.expand()
         self.entry_summary.configure(
             text=f"{len(self.records)} সারি / row(s) লোড হয়েছে")
         self.log.append(f"লোড: {path} ({len(self.records)} rows)"
@@ -1530,7 +2074,10 @@ class JarvisGui:
         self.preview.configure(columns=self.columns)
         for column in self.columns:
             self.preview.heading(column, text=column)
-            self.preview.column(column, width=130, stretch=False)
+            # Resizable by dragging the heading divider; horizontal
+            # scrollbar covers overflow at narrow widths.
+            self.preview.column(column, width=130, minwidth=64,
+                                stretch=False)
         self.preview.delete(*self.preview.get_children())
         for row in rows:
             self.preview.insert("", "end", values=row)
@@ -1593,6 +2140,7 @@ class JarvisGui:
         self.validation_text.delete("1.0", "end")
         self.validation_text.insert("end", text)
         self.validation_text.configure(state="disabled")
+        self.validation_panel.expand()
         mark = "✓" if summary["ok"] else "✗"
         self.entry_summary.configure(
             text=f"{mark} {summary['total_grouped']}টি, মোট "
@@ -1635,6 +2183,7 @@ class JarvisGui:
         self.plan_text.delete("1.0", "end")
         self.plan_text.insert("end", text)
         self.plan_text.configure(state="disabled")
+        self.plan_panel.expand()
         ready = plan.get("ready_for_live")
         self.entry_summary.configure(
             text="পরিকল্পনা লাইভের জন্য প্রস্তুত ✓" if ready else
@@ -1737,6 +2286,8 @@ class JarvisGui:
         self.live_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self.progress.configure(maximum=max(1, len(grouped)), value=0)
+        if self.entry_log_panel is not None:
+            self.entry_log_panel.expand()
         self.log.append(f"লাইভ এন্ট্রি শুরু: {module}, {len(grouped)}টি")
 
         def progress(done: int, total: int, result: dict[str, Any]) -> None:
@@ -1800,30 +2351,47 @@ class JarvisGui:
         from .calibrate import CLICK_POINTS
 
         tab = self._tab("calibration")
-        ttk.Label(tab, wraplength=1100, text=(
+        self._panel_toolbar(tab, "calibration")
+
+        # Step 1: instructions + module picker
+        step1 = self._panel(
+            tab, "calibration", "step1_module",
+            "ধাপ ১: মডিউল বেছে নিন / Step 1: choose module")
+        self._wrap_label(step1.body, (
             "Troyee-র সঠিক Add স্ক্রিন খুলে প্রতিটি বোতামের অবস্থান ধরুন। "
             "'ধরুন' চাপলে ৩ সেকেন্ড সময় পাবেন — এর মধ্যে Troyee-তে গিয়ে "
             "মাউস বোতামের ওপর রাখুন। অথবা নিজে x,y লিখে দিন। "
             "Save/Yes/Apply/next-cell + window rect সেভ হলেই লাইভ এন্ট্রি "
             "চলবে। / Capture each button on the real Troyee screen, or "
-            "type x,y manually.")).pack(fill="x", padx=4, pady=4)
-        row = ttk.Frame(tab)
-        row.pack(fill="x", padx=4)
+            "type x,y manually.")).pack(
+                fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row = ttk.Frame(step1.body)
+        row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["xs"])
+        row.columnconfigure(3, weight=1)
         labels, _mapping = self._module_choices()
-        ttk.Label(row, text=label("module", self.lang)).pack(side="left")
+        ttk.Label(row, text=label("module", self.lang)).grid(
+            row=0, column=0, sticky="w")
         self.cal_module_var = tk.StringVar(value=labels[0])
         box = ttk.Combobox(row, textvariable=self.cal_module_var,
                            values=labels, state="readonly", width=24)
-        box.pack(side="left", padx=6)
+        box.grid(row=0, column=1, sticky="ew", padx=SPACING["sm"])
         box.bind("<<ComboboxSelected>>",
                  lambda _e: self.load_calibration_form())
         ttk.Button(row, text=label("refresh", self.lang),
-                   command=self.load_calibration_form).pack(side="left")
-        self.cal_status = ttk.Label(row, text="")
-        self.cal_status.pack(side="left", padx=10)
+                   command=self.load_calibration_form).grid(
+                       row=0, column=2)
+        self.cal_status = self._wrap_label(row, "", margin=420)
+        self.cal_status.grid(row=1, column=0, columnspan=4, sticky="ew",
+                             pady=SPACING["xs"])
 
-        form = ttk.Frame(tab)
-        form.pack(fill="x", padx=4, pady=6)
+        # Step 2: click points
+        step2 = self._panel(
+            tab, "calibration", "step2_points",
+            "ধাপ ২: ক্লিকের জায়গা ধরুন / Step 2: capture click points")
+        form = ttk.Frame(step2.body)
+        form.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        form.columnconfigure(0, weight=1)
+        form.columnconfigure(1, weight=1)
         self.cal_vars: dict[str, Any] = {}
         point_labels = {
             "save": "Save বোতাম", "yes": "Yes বোতাম (Save-এর পর)",
@@ -1833,45 +2401,69 @@ class JarvisGui:
         }
         grid_row = 0
         for point in CLICK_POINTS:
-            ttk.Label(form, width=36, text=point_labels[point]).grid(
-                row=grid_row, column=0, sticky="w", pady=2)
+            ttk.Label(form, text=point_labels[point],
+                      wraplength=300, justify="left").grid(
+                          row=grid_row, column=0, sticky="w",
+                          pady=SPACING["xs"])
             var = tk.StringVar()
             self.cal_vars[point] = var
             ttk.Entry(form, textvariable=var, width=18).grid(
-                row=grid_row, column=1, padx=4)
+                row=grid_row, column=1, sticky="ew",
+                padx=SPACING["sm"], pady=SPACING["xs"])
             ttk.Button(
                 form, text=label("capture", self.lang),
                 command=lambda p=point: self._capture_point(p)).grid(
-                row=grid_row, column=2, padx=2)
+                    row=grid_row, column=2, padx=SPACING["xs"],
+                    pady=SPACING["xs"])
             ttk.Button(
                 form, text=label("test_move", self.lang),
                 command=lambda p=point: self._test_point(p)).grid(
-                row=grid_row, column=3, padx=2)
-            grid_row += 1
-        for key, text in (("window_rect", "Troyee window rect (x,y,w,h)"),
-                          ("screen_size", "স্ক্রিন রেজোলিউশন (w,h)")):
-            ttk.Label(form, width=36, text=text).grid(
-                row=grid_row, column=0, sticky="w", pady=2)
-            var = tk.StringVar()
-            self.cal_vars[key] = var
-            ttk.Entry(form, textvariable=var, width=18).grid(
-                row=grid_row, column=1, padx=4)
-            if key == "window_rect":
-                ttk.Button(form, text=label("capture", self.lang),
-                           command=self._capture_window_rect).grid(
-                    row=grid_row, column=2, padx=2)
+                    row=grid_row, column=3, padx=SPACING["xs"],
+                    pady=SPACING["xs"])
             grid_row += 1
 
-        buttons = ttk.Frame(tab)
-        buttons.pack(fill="x", padx=4, pady=4)
+        # Step 2b: window rect + screen size (advanced)
+        step2b = self._panel(
+            tab, "calibration", "step2_window",
+            "ধাপ ২খ: Troyee উইন্ডো ও স্ক্রিন / Step 2b: window & screen",
+            expanded=False)
+        form2 = ttk.Frame(step2b.body)
+        form2.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        form2.columnconfigure(0, weight=1)
+        form2.columnconfigure(1, weight=1)
+        grid_row = 0
+        for key, text in (("window_rect", "Troyee window rect (x,y,w,h)"),
+                          ("screen_size", "স্ক্রিন রেজোলিউশন (w,h)")):
+            ttk.Label(form2, text=text, wraplength=300,
+                      justify="left").grid(
+                          row=grid_row, column=0, sticky="w",
+                          pady=SPACING["xs"])
+            var = tk.StringVar()
+            self.cal_vars[key] = var
+            ttk.Entry(form2, textvariable=var, width=18).grid(
+                row=grid_row, column=1, sticky="ew",
+                padx=SPACING["sm"], pady=SPACING["xs"])
+            if key == "window_rect":
+                ttk.Button(form2, text=label("capture", self.lang),
+                           command=self._capture_window_rect).grid(
+                               row=grid_row, column=2,
+                               padx=SPACING["xs"], pady=SPACING["xs"])
+            grid_row += 1
+
+        # Step 3: save / verify + output
+        step3 = self._panel(
+            tab, "calibration", "step3_save",
+            "ধাপ ৩: সেভ ও যাচাই / Step 3: save & verify", expand=True)
+        buttons = ttk.Frame(step3.body)
+        buttons.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
         ttk.Button(buttons, text=label("save_profile", self.lang),
-                   command=self._save_calibration).pack(side="left", padx=2)
+                   command=self._save_calibration).pack(
+                       side="left", padx=SPACING["xs"])
         ttk.Button(buttons, text="প্রয়োগ করে যাচাই / Apply & check",
                    command=self._apply_calibration_check).pack(
-            side="left", padx=2)
-        self.cal_output = self.scrolledtext.ScrolledText(
-            tab, wrap="word", height=12, state="disabled")
-        self.cal_output.pack(fill="both", expand=True, padx=4, pady=4)
+                       side="left", padx=SPACING["xs"])
+        self.cal_output = self._make_text(step3.body, height=12,
+                                          expand=True)
 
     def _cal_module(self) -> str:
         return self._selected_module(self.cal_module_var)
@@ -2077,29 +2669,105 @@ class JarvisGui:
 
     # -- Settings ---------------------------------------------------------------
     def _build_settings_tab(self) -> None:
-        ttk = self.ttk
+        tk, ttk = self.tk, self.ttk
         from .setup_wizard import create_setup_widgets, values_from_settings
 
         tab = self._tab("settings")
-        ttk.Label(tab, text=(
+        self._panel_toolbar(tab, "settings")
+        account = self._panel(
+            tab, "settings", "account",
+            "API key, মডেল, ভাষা ও ফোল্ডার / Account, models & folders")
+        self._wrap_label(account.body, (
             "API key, মডেল, ভাষা ও ফোল্ডার এখানে বদলানো যায়। Key শুধু "
             ".env ফাইলে থাকে। ভাষা বদলালে GUI আবার চালু করুন। / Keys "
             "live only in .env; restart the GUI after changing language."
-        ), wraplength=1100).pack(fill="x", padx=4, pady=4)
+        )).pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
         widgets = create_setup_widgets(
-            tab, initial=values_from_settings(self.settings),
+            account.body, initial=values_from_settings(self.settings),
             language=self.lang, env_path=self.env_path,
             on_save=self._settings_saved)
         widgets["frame"].pack(fill="both", expand=True)
-        self._build_avatar_settings(tab)
-        ttk.Button(tab, text="সেটআপ উইজার্ড খুলুন / Open setup wizard",
-                   command=self._open_wizard).pack(pady=6)
+        # Explicit connection test (the setup form above has its own
+        # save+test button; this one tests the saved settings without
+        # re-saving, in a worker thread so the window stays alive).
+        test_row = ttk.Frame(account.body)
+        test_row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        ttk.Button(
+            test_row,
+            text="সংযোগ পরীক্ষা করুন / Test connection",
+            command=self._test_connection).pack(side="left")
+        self.connection_status_var = tk.StringVar(value="")
+        ttk.Label(account.body,
+                  textvariable=self.connection_status_var,
+                  wraplength=720, justify="left").pack(
+                      fill="x", padx=SPACING["sm"],
+                      pady=(0, SPACING["sm"]))
 
-    def _build_avatar_settings(self, tab: Any) -> None:
+        appearance = self._panel(
+            tab, "settings", "appearance",
+            "চেহারা / Appearance (theme & font size)")
+        body = appearance.body
+        body.columnconfigure(1, weight=1)
+        ttk.Label(body, text="থিম / Theme").grid(
+            row=0, column=0, sticky="w", padx=SPACING["md"],
+            pady=SPACING["sm"])
+        self.appearance_theme_var = tk.StringVar(
+            value="Dark / ডার্ক" if self.theme_name == "dark"
+            else "Light / লাইট")
+        theme_box = ttk.Combobox(
+            body, textvariable=self.appearance_theme_var,
+            values=["Light / লাইট", "Dark / ডার্ক"], state="readonly",
+            width=18)
+        theme_box.grid(row=0, column=1, sticky="w",
+                       pady=SPACING["sm"])
+        theme_box.bind(
+            "<<ComboboxSelected>>",
+            lambda _e: self.set_theme(
+                "dark" if self.appearance_theme_var.get()
+                .startswith("Dark") else "light"))
+        ttk.Label(body, text="লেখার আকার / Font size (%)").grid(
+            row=1, column=0, sticky="w", padx=SPACING["md"],
+            pady=SPACING["sm"])
+        self.appearance_font_var = tk.IntVar(
+            value=int(round(self.font_scale * 100)))
+        font_spin = ttk.Spinbox(
+            body, from_=int(FONT_SCALE_MIN * 100),
+            to=int(FONT_SCALE_MAX * 100), increment=10, width=8,
+            textvariable=self.appearance_font_var,
+            command=lambda: self.set_font_scale(
+                self.appearance_font_var.get() / 100))
+        font_spin.grid(row=1, column=1, sticky="w",
+                       pady=SPACING["sm"])
+        font_spin.bind(
+            "<Return>",
+            lambda _e: self.set_font_scale(
+                self.appearance_font_var.get() / 100))
+        font_spin.bind(
+            "<FocusOut>",
+            lambda _e: self.set_font_scale(
+                self.appearance_font_var.get() / 100))
+        self._wrap_label(body, (
+            "থিম, লেখার আকার, উইন্ডোর আকার/অবস্থান ও কোন অংশ খোলা/"
+            "বন্ধ — সব মনে রাখা হয় (~/.jarvis/ui_state.json)। / Theme, "
+            "font size, window geometry and panel states are remembered."
+        )).grid(row=2, column=0, columnspan=2, sticky="ew",
+                padx=SPACING["md"], pady=SPACING["sm"])
+
+        avatar_panel = self._panel(
+            tab, "settings", "avatar",
+            "JARVIS অ্যাভাটার অ্যানিমেশন / Avatar animation")
+        self._build_avatar_settings(avatar_panel.body)
+        wizard = self._panel(
+            tab, "settings", "wizard",
+            "সেটআপ উইজার্ড / Setup wizard", expanded=False)
+        ttk.Button(wizard.body,
+                   text="সেটআপ উইজার্ড খুলুন / Open setup wizard",
+                   command=self._open_wizard).pack(
+                       anchor="w", padx=SPACING["md"],
+                       pady=SPACING["md"])
+
+    def _build_avatar_settings(self, frame: Any) -> None:
         tk, ttk = self.tk, self.ttk
-        frame = ttk.LabelFrame(
-            tab, text="JARVIS অ্যাভাটার অ্যানিমেশন / Avatar animation")
-        frame.pack(fill="x", padx=4, pady=6)
         current = self.settings
         self.avatar_anim_var = tk.BooleanVar(
             value=current.avatar_animation)
@@ -2111,29 +2779,36 @@ class JarvisGui:
         self.avatar_size_var = tk.IntVar(value=current.avatar_size)
         ttk.Checkbutton(
             frame, text="অ্যানিমেশন চালু / Animation on",
-            variable=self.avatar_anim_var).pack(anchor="w", padx=8)
+            variable=self.avatar_anim_var).pack(
+                anchor="w", padx=SPACING["md"], pady=SPACING["xs"])
         ttk.Checkbutton(
             frame, text="ভাসমান মিনি-উইজেট (সবসময় উপরে) / "
                         "Floating mini-widget (always on top)",
-            variable=self.avatar_float_var).pack(anchor="w", padx=8)
+            variable=self.avatar_float_var).pack(
+                anchor="w", padx=SPACING["md"], pady=SPACING["xs"])
         ttk.Checkbutton(
             frame, text="কম নড়াচড়া / Reduced motion",
-            variable=self.avatar_reduced_var).pack(anchor="w", padx=8)
+            variable=self.avatar_reduced_var).pack(
+                anchor="w", padx=SPACING["md"], pady=SPACING["xs"])
         row = ttk.Frame(frame)
-        row.pack(fill="x", padx=8, pady=2)
-        ttk.Label(row, text="গতি / Speed").pack(side="left")
+        row.pack(fill="x", padx=SPACING["md"], pady=SPACING["xs"])
+        row.columnconfigure(1, weight=1)
+        ttk.Label(row, text="গতি / Speed").grid(row=0, column=0,
+                                                sticky="w")
         ttk.Scale(row, from_=0.25, to=3.0,
                   variable=self.avatar_speed_var,
-                  orient="horizontal", length=220).pack(
-                      side="left", padx=8)
-        ttk.Label(row, text="আকার (px) / Size").pack(side="left")
+                  orient="horizontal").grid(
+                      row=0, column=1, sticky="ew",
+                      padx=SPACING["md"])
+        ttk.Label(row, text="আকার (px) / Size").grid(row=0, column=2)
         ttk.Spinbox(row, from_=64, to=320, increment=16,
                     textvariable=self.avatar_size_var,
-                    width=6).pack(side="left", padx=8)
+                    width=6).grid(row=0, column=3, padx=SPACING["md"])
         ttk.Button(frame, text="অ্যাভাটার সেটিংস সেভ করুন / "
                                "Save avatar settings",
                    command=self._save_avatar_settings).pack(
-                       anchor="w", padx=8, pady=6)
+                       anchor="w", padx=SPACING["md"],
+                       pady=SPACING["sm"])
 
     def _save_avatar_settings(self) -> None:
         import dataclasses
@@ -2157,15 +2832,70 @@ class JarvisGui:
         except Exception as exc:
             self._error(exc)
             return
+        self.reduced_motion = bool(avatar.reduced_motion
+                                   or reduced_motion_env())
+        self._avatar_base_sizes["dashboard"] = avatar.size
         for widget in list(self.avatars.values()):
             try:
                 widget.apply_settings(avatar)
             except Exception:
                 pass
+        try:
+            self._apply_layout_mode(self.root.winfo_width())
+        except Exception:
+            pass
         self._sync_floating_avatar()
         self.set_avatar_state("success")
         self.log.append("অ্যাভাটার সেটিংস সেভ হয়েছে / "
                         "avatar settings saved")
+
+    def _test_connection(self) -> None:
+        """Settings-tab test button: ping providers, show Bengali
+        result, and save any auto-selected working model name."""
+        self.connection_status_var.set(
+            "সংযোগ পরীক্ষা চলছে… / testing connection…")
+        settings = self.settings
+        self._run_thread(
+            lambda: run_connection_test(settings),
+            self._connection_test_done)
+
+    def _connection_test_done(self, result: Any,
+                              error: Exception | None) -> None:
+        if error is not None:
+            text = (f"✗ সংযোগ পরীক্ষা ব্যর্থ / test failed: {error}")
+            self.connection_status_var.set(text)
+            self.log.append(text, "error")
+            return
+        text = format_connection_test(result)
+        # Persist working model names only (never keys) when a
+        # fallback model is what actually worked.
+        selected: dict[str, str] = {}
+        for name, env_key in (("gemini", "GEMINI_MODEL"),
+                              ("openrouter", "OPENROUTER_MODEL")):
+            outcome = (result.get("providers") or {}).get(name) or {}
+            working = str(outcome.get("working_model") or "").strip()
+            if outcome.get("ok") and working and working != getattr(
+                    self.settings, f"{name}_model"):
+                selected[env_key] = working
+        if selected:
+            import dataclasses
+
+            from .config import save_env
+
+            try:
+                save_env(selected, self.env_path)
+            except Exception as exc:
+                text += (f"\n⚠ কাজ করা মডেল সেভ করা যায়নি: {exc}")
+            else:
+                changes = {f"{name}_model": model for name, model in
+                           ((k.split("_")[0].lower(), v)
+                            for k, v in selected.items())}
+                self.settings = dataclasses.replace(
+                    self.settings, **changes)
+                text += ("\n✓ কাজ করা মডেল সেভ হয়েছে: "
+                         + ", ".join(selected.values()))
+        self.connection_status_var.set(text)
+        self.log.append(text)
 
     def _settings_saved(self, result: dict[str, Any]) -> None:
         self.settings = result["settings"]
@@ -2189,33 +2919,43 @@ class JarvisGui:
     def _build_memory_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("memory")
-        row = ttk.Frame(tab)
-        row.pack(fill="x", padx=4, pady=2)
+        self._panel_toolbar(tab, "memory")
+        search_panel = self._panel(
+            tab, "memory", "search", "খুঁজুন / Search memories")
+        row = ttk.Frame(search_panel.body)
+        row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row.columnconfigure(0, weight=1)
         self.memory_search_var = tk.StringVar()
-        ttk.Entry(row, textvariable=self.memory_search_var).pack(
-            side="left", fill="x", expand=True)
+        ttk.Entry(row, textvariable=self.memory_search_var).grid(
+            row=0, column=0, sticky="ew")
         ttk.Button(row, text=label("search", self.lang),
-                   command=self.refresh_memory).pack(side="left", padx=4)
+                   command=self.refresh_memory).grid(
+                       row=0, column=1, padx=SPACING["sm"])
         ttk.Button(row, text=label("refresh", self.lang),
                    command=lambda: (self.memory_search_var.set(""),
-                                    self.refresh_memory())).pack(side="left")
-        self.memory_tree = ttk.Treeview(
-            tab, columns=("id", "created", "text"), show="headings")
-        for column, title, width in (("id", "#", 50),
-                                     ("created", "সময় / Created", 190),
-                                     ("text", "মেমোরি / Memory", 760)):
-            self.memory_tree.heading(column, text=title)
-            self.memory_tree.column(column, width=width)
-        self.memory_tree.pack(fill="both", expand=True, padx=4, pady=4)
-        row2 = ttk.Frame(tab)
-        row2.pack(fill="x", padx=4, pady=2)
+                                    self.refresh_memory())).grid(
+                                        row=0, column=2)
+        list_panel = self._panel(
+            tab, "memory", "list", "সংরক্ষিত মেমোরি / Saved memories",
+            expand=True)
+        self.memory_tree = self._make_tree(
+            list_panel.body,
+            [("id", "#", 50, False),
+             ("created", "সময় / Created", 190, False),
+             ("text", "মেমোরি / Memory", 760, True)], expand=True)
+        add_panel = self._panel(
+            tab, "memory", "add", "যোগ / মুছুন / Add or delete")
+        row2 = ttk.Frame(add_panel.body)
+        row2.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row2.columnconfigure(0, weight=1)
         self.memory_entry_var = tk.StringVar()
-        ttk.Entry(row2, textvariable=self.memory_entry_var).pack(
-            side="left", fill="x", expand=True)
+        ttk.Entry(row2, textvariable=self.memory_entry_var).grid(
+            row=0, column=0, sticky="ew")
         ttk.Button(row2, text="মনে রাখো / Remember",
-                   command=self._add_memory).pack(side="left", padx=4)
+                   command=self._add_memory).grid(
+                       row=0, column=1, padx=SPACING["sm"])
         ttk.Button(row2, text=label("delete", self.lang),
-                   command=self._delete_memory).pack(side="left")
+                   command=self._delete_memory).grid(row=0, column=2)
 
     def refresh_memory(self) -> None:
         if not hasattr(self, "memory_tree"):
@@ -2254,32 +2994,41 @@ class JarvisGui:
     def _build_reminders_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("reminders")
-        self.reminder_tree = ttk.Treeview(
-            tab, columns=("id", "due", "status", "text"), show="headings")
-        for column, title, width in (
-                ("id", "#", 50), ("due", "সময় / Due", 210),
-                ("status", "অবস্থা / Status", 130),
-                ("text", "রিমাইন্ডার / Reminder", 620)):
-            self.reminder_tree.heading(column, text=title)
-            self.reminder_tree.column(column, width=width)
-        self.reminder_tree.pack(fill="both", expand=True, padx=4, pady=4)
-        row = ttk.Frame(tab)
-        row.pack(fill="x", padx=4, pady=2)
+        self._panel_toolbar(tab, "reminders")
+        list_panel = self._panel(
+            tab, "reminders", "list", "রিমাইন্ডার তালিকা / Reminders",
+            expand=True)
+        self.reminder_tree = self._make_tree(
+            list_panel.body,
+            [("id", "#", 50, False), ("due", "সময় / Due", 210, False),
+             ("status", "অবস্থা / Status", 130, False),
+             ("text", "রিমাইন্ডার / Reminder", 620, True)], expand=True)
+        add_panel = self._panel(
+            tab, "reminders", "add", "নতুন রিমাইন্ডার / Add reminder")
+        row = ttk.Frame(add_panel.body)
+        row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row.columnconfigure(0, weight=1)
         self.reminder_text_var = tk.StringVar()
-        ttk.Entry(row, textvariable=self.reminder_text_var).pack(
-            side="left", fill="x", expand=True)
+        ttk.Entry(row, textvariable=self.reminder_text_var).grid(
+            row=0, column=0, sticky="ew")
         self.reminder_when_var = tk.StringVar(value="tomorrow 09:00")
-        ttk.Entry(row, textvariable=self.reminder_when_var, width=20).pack(
-            side="left", padx=4)
+        ttk.Entry(row, textvariable=self.reminder_when_var,
+                  width=20).grid(row=0, column=1, padx=SPACING["sm"])
         ttk.Button(row, text=label("add", self.lang),
-                   command=self._add_reminder).pack(side="left", padx=2)
+                   command=self._add_reminder).grid(
+                       row=0, column=2, padx=SPACING["xs"])
         ttk.Button(row, text=label("complete", self.lang),
-                   command=self._complete_reminder).pack(side="left", padx=2)
+                   command=self._complete_reminder).grid(
+                       row=0, column=3, padx=SPACING["xs"])
         ttk.Button(row, text=label("refresh", self.lang),
-                   command=self.refresh_reminders).pack(side="left", padx=2)
-        ttk.Label(tab, text="সময়ের উদাহরণ: 2026-12-24 09:00, 09:00, "
-                            "+30m, +2h, tomorrow 09:00").pack(
-            anchor="w", padx=4)
+                   command=self.refresh_reminders).grid(
+                       row=0, column=4, padx=SPACING["xs"])
+        self._wrap_label(
+            add_panel.body,
+            "সময়ের উদাহরণ: 2026-12-24 09:00, 09:00, "
+            "+30m, +2h, tomorrow 09:00").pack(
+                anchor="w", fill="x", padx=SPACING["sm"],
+                pady=SPACING["xs"])
 
     def refresh_reminders(self) -> None:
         if not hasattr(self, "reminder_tree"):
@@ -2318,36 +3067,42 @@ class JarvisGui:
     def _build_reports_tab(self) -> None:
         tk, ttk = self.tk, self.ttk
         tab = self._tab("reports")
-        row = ttk.Frame(tab)
-        row.pack(fill="x", padx=4, pady=2)
-        ttk.Label(row, text="রিপোর্ট ফোল্ডার / Reports folder").pack(
-            side="left")
+        self._panel_toolbar(tab, "reports")
+        folder_panel = self._panel(
+            tab, "reports", "folder",
+            "রিপোর্ট ফোল্ডার / Reports folder")
+        row = ttk.Frame(folder_panel.body)
+        row.pack(fill="x", padx=SPACING["sm"], pady=SPACING["sm"])
+        row.columnconfigure(1, weight=1)
+        ttk.Label(row, text="রিপোর্ট ফোল্ডার / Reports folder").grid(
+            row=0, column=0, sticky="w")
         self.reports_dir_var = tk.StringVar(
             value=self.settings.reports_dir)
-        ttk.Entry(row, textvariable=self.reports_dir_var).pack(
-            side="left", fill="x", expand=True, padx=6)
+        ttk.Entry(row, textvariable=self.reports_dir_var).grid(
+            row=0, column=1, sticky="ew", padx=SPACING["sm"])
         ttk.Button(row, text=label("browse", self.lang),
-                   command=self._browse_reports_dir).pack(side="left")
+                   command=self._browse_reports_dir).grid(row=0, column=2)
         ttk.Button(row, text=label("refresh", self.lang),
-                   command=self.refresh_reports).pack(side="left", padx=4)
+                   command=self.refresh_reports).grid(
+                       row=0, column=3, padx=SPACING["sm"])
         ttk.Button(row, text=label("open", self.lang),
-                   command=self._open_selected_report).pack(side="left")
-        self.reports_tree = ttk.Treeview(
-            tab, columns=("name", "modified", "total", "statuses"),
-            show="headings")
-        for column, title, width in (
-                ("name", "ফাইল / File", 380),
-                ("modified", "সময় / Modified", 200),
-                ("total", "মোট / Total", 90),
-                ("statuses", "অবস্থা / Statuses", 340)):
-            self.reports_tree.heading(column, text=title)
-            self.reports_tree.column(column, width=width)
-        self.reports_tree.pack(fill="x", padx=4, pady=4)
+                   command=self._open_selected_report).grid(
+                       row=0, column=4)
+        list_panel = self._panel(
+            tab, "reports", "list", "রিপোর্ট তালিকা / Report files")
+        self.reports_tree = self._make_tree(
+            list_panel.body,
+            [("name", "ফাইল / File", 380, True),
+             ("modified", "সময় / Modified", 200, False),
+             ("total", "মোট / Total", 90, False),
+             ("statuses", "অবস্থা / Statuses", 340, True)], height=8)
         self.reports_tree.bind("<<TreeviewSelect>>",
                                lambda _e: self._show_report_summary())
-        self.report_text = self.scrolledtext.ScrolledText(
-            tab, wrap="word", height=12, state="disabled")
-        self.report_text.pack(fill="both", expand=True, padx=4, pady=4)
+        summary_panel = self._panel(
+            tab, "reports", "summary",
+            "সারাংশ / Report summary", expand=True)
+        self.report_text = self._make_text(summary_panel.body,
+                                           height=12, expand=True)
         self._report_paths: dict[str, str] = {}
 
     def _browse_reports_dir(self) -> None:
@@ -2417,10 +3172,17 @@ class JarvisGui:
     # -- Help -----------------------------------------------------------------------
     def _build_help_tab(self) -> None:
         tab = self._tab("help")
-        text = self.scrolledtext.ScrolledText(tab, wrap="word")
-        text.pack(fill="both", expand=True, padx=4, pady=4)
-        text.insert("end", _HELP_TEXT)
-        text.configure(state="disabled")
+        self._panel_toolbar(tab, "help")
+        for index, (title, body) in enumerate(help_sections()):
+            panel = self._panel(tab, "help", f"topic_{index}", title)
+            height = min(16, max(5, len(body.splitlines()) + 1))
+            text = self._make_text(panel.body, height=height)
+            text.configure(state="normal")
+            text.insert("end", body)
+            text.configure(state="disabled")
+            if index == 0:
+                self.help_text = text
+
 
 
 _HELP_TEXT = """JARVIS সাহায্য / Help
@@ -2465,6 +3227,31 @@ Key শুধু আপনার কম্পিউটারের .env ফা�
 """
 
 
+def help_sections(text: str | None = None) -> list[tuple[str, str]]:
+    """Split the help text into (topic title, body) collapsible topics.
+
+    Topics are the heading lines underlined with ``---`` in
+    ``_HELP_TEXT``; the document title block is dropped.
+    """
+    lines = (text if text is not None else _HELP_TEXT).splitlines()
+    sections: list[tuple[str, list[str]]] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        underline = lines[index + 1].strip() if index + 1 < len(lines) \
+            else ""
+        if line and underline and set(underline) == {"-"} \
+                and len(underline) >= 3:
+            sections.append((line, []))
+            index += 2
+            continue
+        if sections:
+            sections[-1][1].append(lines[index])
+        index += 1
+    return [(title, "\n".join(body).strip() + "\n")
+            for title, body in sections]
+
+
 def run_gui(settings: Settings | None = None,
             env_path: str | Path | None = None,
             profiles_dir: str | Path | None = None,
@@ -2483,6 +3270,7 @@ def run_gui(settings: Settings | None = None,
             "Tkinter is not available on this system. Use the CLI "
             "instead: python -m jarvis --help") from exc
 
+    enable_dpi_awareness()  # before Tk root: crisp text on Windows
     current = settings or Settings.from_env(env_path=env_path)
     if profiles_dir:
         import dataclasses

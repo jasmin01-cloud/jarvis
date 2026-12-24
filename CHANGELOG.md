@@ -3,6 +3,39 @@
 সব উল্লেখযোগ্য পরিবর্তন এই ফাইলে লেখা হয়। সংস্করণ নম্বর
 [Semantic Versioning](https://semver.org/) অনুসরণ করে।
 
+## [1.2.0] — 2026-12-23
+
+### Responsive GUI ও Expand/Collapse
+
+- সম্পূর্ণ flexible/responsive GUI: consistent margin/padding,
+  grid weights, scrollable tab, দুই দিকের table scroll ও column
+  resize, narrow/wide layout, avatar scaling, DPI awareness,
+  font scaling, dark/light theme, window/splitter/panel অবস্থা
+  সংরক্ষণ।
+- সব tab-এ ৩৩টি collapsible section (header click ও keyboard),
+  expand-all/collapse-all, অবস্থা persisted।
+
+### অসম্পূর্ণ ফিচার সম্পূর্ণ
+
+- Bank Reconciliation: statement ও book import, auto-match,
+  unmatched/duplicate report, balance reconciliation, CSV/PDF।
+- দুই লাইনের বেশি voucher: user_confirm সুরক্ষাসহ supervised
+  live path (`--confirm-multi-line`)।
+- Sales VAT: শতাংশ VAT সঠিকভাবে amount-এ রূপান্তর ও টাইপ,
+  amount/percent মিল যাচাই (আগের bug fix)।
+- Backup/restore (checksum, secret-সুরক্ষা), update checker,
+  PDF report export, master-data editor CLI, optional feature
+  status/install নির্দেশনা (`features`/`doctor`), CalDAV
+  crash-সুরক্ষা।
+
+- Provider fallback: Gemini 404 হলে flash fallback মডেল ও
+  ListModels থেকে উপলব্ধ মডেল; OpenRouter 402 হলে free মডেলে
+  স্বয়ংক্রিয় fallback ও ক্রেডিট সতর্কতা; Settings-এ
+  "সংযোগ পরীক্ষা করুন" বোতাম, working model সংরক্ষণ।
+- Windows installer `JARVIS-Setup.exe`: per-user install,
+  desktop/start shortcut (avatar icon), Bengali info pages,
+  প্রথমবারের setup wizard, বিদ্যমান `.env` কখনো overwrite নয়।
+
 ## [1.1.1] — 2026-12-23
 
 ### Windows EXE প্যাকেজিং

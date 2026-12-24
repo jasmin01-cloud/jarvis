@@ -26,6 +26,47 @@ PROVIDERS = ("gemini", "openrouter")
 LANGUAGES = ("bn", "en")
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_OPENROUTER_MODEL = "openai/gpt-4o-mini"
+# Fallback models tried (in order) when the configured model is
+# unavailable. Gemini: on 404/model-not-found. OpenRouter: on
+# 402 (no credits for paid models) / 404 / 429, so the free models
+# keep JARVIS working without a balance. Both lists are overridable
+# with the comma-separated JARVIS_GEMINI_MODELS /
+# JARVIS_OPENROUTER_MODELS environment variables.
+DEFAULT_GEMINI_FALLBACK_MODELS = (
+    "gemini-flash-latest", "gemini-2.0-flash", "gemini-1.5-flash")
+DEFAULT_OPENROUTER_FREE_MODELS = (
+    "openrouter/free",
+    "meta-llama/llama-3.3-70b-instruct:free",
+    "google/gemini-2.0-flash-exp:free",
+    "deepseek/deepseek-chat-v3-0324:free")
+
+
+def parse_model_list(value: Any,
+                     default: Any = ()) -> list[str]:
+    """Normalise a model fallback list to a deduped list of names.
+
+    Accepts a list/tuple or a comma/space separated string such as
+    ``"gemini-flash-latest,gemini-2.0-flash"``. An empty/unusable
+    value falls back to ``default`` (itself parsed the same way).
+    A leading ``models/`` prefix (Gemini ListModels spelling) is
+    stripped.
+    """
+    names: list[str] = []
+    if isinstance(value, (list, tuple)):
+        raw = [str(item) for item in value]
+    elif value:
+        raw = re.split(r"[,\s]+", str(value).strip())
+    else:
+        raw = []
+    for item in raw:
+        name = item.strip().strip(",")
+        if name.startswith("models/"):
+            name = name[len("models/"):]
+        if name and name not in names:
+            names.append(name)
+    if not names and default:
+        return parse_model_list(default)
+    return names
 
 # Master-data list kinds -> file name inside the master-data directory.
 # Names follow jarvis.masterdata (``<kind>s.txt``) plus the two mapping
@@ -356,6 +397,13 @@ class Settings:
     openrouter_api_key: str = ""
     gemini_model: str = DEFAULT_GEMINI_MODEL
     openrouter_model: str = DEFAULT_OPENROUTER_MODEL
+    # Fallback model lists (see DEFAULT_* above; env:
+    # JARVIS_GEMINI_MODELS / JARVIS_OPENROUTER_MODELS, comma-separated).
+    gemini_models: list[str] = field(default_factory=list)
+    openrouter_models: list[str] = field(default_factory=list)
+    # Optional file caching the last working provider+model names
+    # (never keys); env JARVIS_MODEL_CACHE_FILE. Empty = memory only.
+    model_cache_file: str = ""
     # auto | gemini | openrouter  (auto = Gemini first, OpenRouter fallback)
     provider: str = "auto"
     request_timeout: int = 60
@@ -382,6 +430,11 @@ class Settings:
             or DEFAULT_GEMINI_MODEL
         self.openrouter_model = str(self.openrouter_model or "").strip() \
             or DEFAULT_OPENROUTER_MODEL
+        self.gemini_models = parse_model_list(
+            self.gemini_models, DEFAULT_GEMINI_FALLBACK_MODELS)
+        self.openrouter_models = parse_model_list(
+            self.openrouter_models, DEFAULT_OPENROUTER_FREE_MODELS)
+        self.model_cache_file = str(self.model_cache_file or "").strip()
         provider = str(self.provider or "auto").strip().lower()
         self.provider = provider if provider in ("auto",) + PROVIDERS \
             else "auto"
@@ -433,6 +486,13 @@ class Settings:
             gemini_model=get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
             openrouter_model=get("OPENROUTER_MODEL",
                                  DEFAULT_OPENROUTER_MODEL),
+            gemini_models=parse_model_list(
+                get("JARVIS_GEMINI_MODELS"),
+                DEFAULT_GEMINI_FALLBACK_MODELS),
+            openrouter_models=parse_model_list(
+                get("JARVIS_OPENROUTER_MODELS"),
+                DEFAULT_OPENROUTER_FREE_MODELS),
+            model_cache_file=get("JARVIS_MODEL_CACHE_FILE"),
             provider=provider,
             request_timeout=timeout,
             language=get("JARVIS_LANGUAGE", "bn-BD"),
@@ -503,6 +563,9 @@ class Settings:
             "openrouter_api_key": self.masked(self.openrouter_api_key),
             "gemini_model": self.gemini_model,
             "openrouter_model": self.openrouter_model,
+            "gemini_models": list(self.gemini_models),
+            "openrouter_models": list(self.openrouter_models),
+            "model_cache_file": self.model_cache_file,
             "provider": self.provider,
             "provider_order": list(self.provider_order),
             "language": self.language,
@@ -529,6 +592,8 @@ class Settings:
         values = {
             "GEMINI_MODEL": self.gemini_model,
             "OPENROUTER_MODEL": self.openrouter_model,
+            "JARVIS_GEMINI_MODELS": ",".join(self.gemini_models),
+            "JARVIS_OPENROUTER_MODELS": ",".join(self.openrouter_models),
             "JARVIS_PROVIDER": self.provider,
             "JARVIS_PROVIDER_ORDER": ",".join(self.provider_order),
             "JARVIS_TIMEOUT": str(self.request_timeout),
@@ -538,6 +603,8 @@ class Settings:
             "JARVIS_REPORTS_DIR": self.reports_dir,
             **self.avatar_settings.to_env_values(),
         }
+        if self.model_cache_file:
+            values["JARVIS_MODEL_CACHE_FILE"] = self.model_cache_file
         if include_secrets:
             values["GEMINI_API_KEY"] = self.gemini_api_key
             values["OPENROUTER_API_KEY"] = self.openrouter_api_key

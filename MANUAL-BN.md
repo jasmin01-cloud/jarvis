@@ -881,3 +881,26 @@ speaking, working, making, success, milestone, error — ঘূর্ণায�
 
 *JARVIS v1.1.0 — বিস্তারিত কারিগরি তথ্য README.md-তে, সংস্করণের
 ইতিহাস CHANGELOG.md-তে, আগামীর পরিকল্পনা ROADMAP.md-তে।*
+
+## v1.2.0 — Responsive GUI, Expand/Collapse ও নতুন ফিচার
+
+- GUI এখন সম্পূর্ণ responsive: window ছোট/বড় করলে layout মানিয়ে
+  নেয়, সব section expand/collapse করা যায় (header-এ click বা
+  keyboard), expand-all/collapse-all বোতাম আছে, dark/light theme
+  ও font size Settings → Appearance থেকে বদলানো যায়, window ও
+  panel-এর অবস্থা মনে থাকে।
+- Bank Reconciliation: `bankrec match statement.csv book.csv`
+  (CSV/PDF report সহ)।
+- দুই লাইনের বেশি voucher supervised entry:
+  `enter --confirm-multi-line` (প্রতি বাড়তি লাইনে নিশ্চিতকরণ)।
+- Sales VAT শতাংশে দিলে amount হিসাব করে বসায়।
+- `backup` / `restore --yes`, `update-check`, `report-pdf`,
+  `master list|add|remove`, `features` কমান্ড যোগ হয়েছে।
+
+- Gemini মডেল না পেলে (404) JARVIS নিজে flash fallback মডেল
+  চেষ্টা করে; OpenRouter ক্রেডিট না থাকলে (402) free মডেলে
+  চলে যায়। Settings → "সংযোগ পরীক্ষা করুন" দিয়ে কোন মডেল
+  কাজ করছে দেখা ও সংরক্ষণ করা যায়। API key শুধু নিজের PC-র
+  `.env`/setup wizard-এ বসান, কখনো চ্যাটে পাঠাবেন না।
+- `JARVIS-Setup.exe` দিয়ে ইনস্টল করা যায় (admin লাগে না);
+  desktop/start shortcut তৈরি হয়, প্রথমবার setup wizard খোলে।
